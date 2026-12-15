@@ -1,0 +1,678 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Drivers" />
+
+# Merchant Drivers Management
+
+## Purpose
+
+The **Merchant Drivers Management** module provides end-to-end administration over the merchant tenant's driver workforce and fleet operations. It orchestrates driver onboarding, fleet ownership models (`isMerchantOWNED`), multi-document KYC verification workflows, profile activation gatekeeping, live dispatch availability, ride performance auditing, and driver wallet financial reconciliations.
+
+---
+
+## Architectural & Business Logic Rules
+
+1. **Multi-Tenant Fleet Governance:**
+   - Drivers are linked directly to the tenant via `DriverProfile.user.merchantId`.
+   - A merchant operator can only list, review, verify, approve, or suspend drivers registered under their own tenant code.
+   - Cross-tenant driver poaching or inspection is strictly barred.
+
+2. **Fleet Ownership Classification (`isMerchantOWNED`):**
+   - The platform supports two operational driver classifications:
+     - **Company-Owned Fleet (`isMerchantOWNED = true`):** Employed drivers operating merchant-owned vehicles with dedicated shift schedules and company payroll.
+     - **Independent Partner Operators (`isMerchantOWNED = false`):** Freelance drivers who bring their own vehicles and operate under commission or subscription-based models.
+   - Filterable via `GET /v1/merchant/drivers/isMerchantOWNED`.
+
+3. **Driver Status Enums & Lifecycle Mapping:**
+   - **Filter Status Enums:** `ALL`, `APPROVED`, `PENDING`, `REJECTED`, `ONLINE`, `BLOCKED`.
+   - **Profile Status Enums:** `ACTIVE`, `INACTIVE`, `SUSPENDED`.
+   - **Onboarding Status Enums:** `PENDING_DOCUMENTS`, `UNDER_REVIEW`, `APPROVED`, `REJECTED`.
+   - **Derived Status Calculation:**
+     - If `driverProfile.isBlockedByAdmin === true` $\rightarrow$ `BLOCKED`.
+     - Else if `driverProfile.isOnline === true` $\rightarrow$ `ONLINE`.
+     - Else if `driverProfile.status === "ACTIVE"` and document summary is compliant $\rightarrow$ `APPROVED`.
+     - Else if any required document is missing or in review $\rightarrow$ `PENDING`.
+     - Else if rejected $\rightarrow$ `REJECTED`.
+
+4. **Multi-Stage KYC Document Verification Pipeline:**
+   - **Document Status Enums:** `PENDING`, `APPROVED`, `REJECTED`, `REUPLOAD_REQUESTED`.
+   - Before a driver can be approved, mandatory compliance documents must be submitted:
+     - Driving License (DL) with expiration date tracking
+     - Government Identity Proof (Aadhar / National ID)
+     - Police Background Clearance Certificate (PCC)
+     - Vehicle Registration Certificate (RC) & Fitness Certificate
+     - Commercial Vehicle Insurance Policy
+   - **Document Verification Workflow (`DOCUMENT_MANAGEMENT`):**
+     - **Approve Document:** Validates completeness (document number, front image, back image, non-expired validity) and sets status to `APPROVED`.
+     - **Reject Document:** Marks status as `REJECTED` with a mandatory administrative reason.
+     - **Request Re-upload:** Marks status as `REUPLOAD_REQUESTED`, records rejection reason, and automatically fires an FCM push notification to the driver's mobile app requesting a clearer re-upload.
+     - Every review action records an immutable audit entry into `MerchantDocumentReviewLog`.
+
+5. **Driver Activation Gatekeeper (`approve` / `reject`):**
+   - **Critical Gatekeeper Rule:** The `PATCH /v1/merchant/drivers/approve` endpoint **strictly checks** `getManageDriverDocumentSummary`. If even one mandatory document is missing, pending, or rejected, the system returns `400 Bad Request` ("Cannot approve driver until all required documents are verified and approved").
+   - Once all documents are approved, the profile status changes to `ACTIVE`, unlocking the driver mobile app for dispatch.
+   - Calling `PATCH /v1/merchant/drivers/reject` permanently declines onboarding with a mandatory recorded reason.
+
+6. **Account Suspension & Live Dispatch Disconnect:**
+   - Calling `PATCH /v1/merchant/drivers/block`:
+     - Sets `isBlockedByAdmin = true`.
+     - Immediately flips `isOnline = false`.
+     - Terminates live dispatch socket connections.
+     - Revokes any pending ride broadcast proposals matched to this driver.
+     - Writes a mandatory reason entry to `MerchantAuditLog`.
+
+7. **Financials & Cash Collections:**
+   - Tracks driver wallet balance, completed ride earnings, platform commission deductions, and cash collected on cash rides (`cashCollection`) that must be remitted to the merchant.
+
+---
+
+## Key Files
+
+- **Route Definition:** [`src/api/v1/routes/merchant/drivers/merchantDrivers.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/merchant/drivers/merchantDrivers.routes.js)
+- **Controller:** [`src/api/v1/controller/merchant/manageDrivers/manageDrivers.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/merchant/manageDrivers/manageDrivers.controller.js)
+- **Helper Implementation:** [`src/api/v1/helper/merchant/manageDrivers/manageDrivers.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/merchant/manageDrivers/manageDrivers.helper.js)
+- **Document Helper:** [`src/api/v1/helper/merchant/manageDrivers/manageDriverDocument.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/merchant/manageDrivers/manageDriverDocument.helper.js)
+- **Required RBAC Permissions:** `requireMerchantOperation('DRIVER_MANAGEMENT', ...)`, `requireMerchantOperation('DOCUMENT_MANAGEMENT', ...)`
+
+---
+
+## Detailed API Specifications
+
+### Section A: Driver Profile & Fleet Operations
+
+#### 1. List All Drivers
+- **Method:** `GET`
+- **Path:** `/v1/merchant/drivers/get-all`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Default | Allowed Enums / Values | Description |
+  |---|---|---|---|---|---|
+  | `page` | Integer | Optional | `1` | $\ge 1$ | Pagination page index |
+  | `limit` | Integer | Optional | `10` | $1 - 100$ | Number of drivers per page |
+  | `status` | String (Enum) | Optional | `ALL` | `ALL`, `APPROVED`, `PENDING`, `REJECTED`, `ONLINE`, `BLOCKED` | Filter drivers by operational status |
+  | `search` | String | Optional | — | Any string | Searches across `firstName`, `lastName`, `email`, `phoneNo`, `displayId` |
+  | `cityId` | String (UUID) | Optional | — | Valid City UUID | Filter by operational city |
+  | `vehicleCategoryId` | String (UUID) | Optional | — | Valid Category UUID | Filter by assigned vehicle class |
+  | `isMerchantOWNED` | Boolean / String | Optional | — | `true`, `false` | Filter company-owned vs partner drivers |
+  | `dateFrom` / `fromDate` | String (ISO) | Optional | — | `YYYY-MM-DD` | Filter by registration date start |
+  | `dateTo` / `toDate` | String (ISO) | Optional | — | `YYYY-MM-DD` | Filter by registration date end |
+  | `minRating`, `maxRating` | Number | Optional | — | $0.0 - 5.0$ | Filter by driver rating bounds |
+
+##### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Drivers fetched successfully",
+  "data": {
+    "drivers": [
+      {
+        "id": "cm2drv001",
+        "displayId": "DRV-5041",
+        "name": "Suresh Patil",
+        "email": "suresh.patil@example.com",
+        "phone": "+919822334455",
+        "city": "Mumbai",
+        "vehicleCategory": "Sedan Prime",
+        "isMerchantOWNED": true,
+        "isOnline": true,
+        "status": "APPROVED",
+        "rating": 4.85,
+        "completedTrips": 142,
+        "documentStatus": "APPROVED",
+        "joinedAt": "2026-05-10T08:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 85,
+      "page": 1,
+      "limit": 10,
+      "totalPages": 9
+    }
+  }
+}
+```
+
+---
+
+#### 2. Filter Merchant-Owned Fleet
+- **Method:** `GET`
+- **Path:** `/v1/merchant/drivers/isMerchantOWNED`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Allowed Values | Description |
+  |---|---|---|---|---|
+  | `isMerchantOWNED` | Boolean / String | Optional | `true`, `false` (Default `true`) | Filter company fleet vs freelance partners |
+  | `page`, `limit` | Integer | Optional | Default `1`, `10` | Standard pagination |
+
+---
+
+#### 3. Onboard New Driver
+- **Method:** `POST`
+- **Path:** `/v1/merchant/drivers/create`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Request Body Fields:**
+  | Field | Type | Required | Allowed Enums / Validation | Description |
+  |---|---|---|---|---|
+  | `firstName` | String | **Required** | Min 2 chars | Driver's given name |
+  | `lastName` | String | **Required** | Min 1 char | Driver's family name |
+  | `phoneNo` | String | **Required** | Exact 10 digits | Mobile contact number |
+  | `countryCode` | String | **Required** | e.g. `+91` | International dialing code |
+  | `email` | String | Optional | Valid email | Email address |
+  | `gender` | String (Enum) | **Required** | `MALE`, `FEMALE`, `OTHER` | Gender |
+  | `dateOfBirth` | String (Date) | **Required** | `YYYY-MM-DD` | Date of birth |
+  | `cityId` | String (UUID) | Optional | Valid City ID | Operational city |
+  | `vehicleCategoryId` | String (UUID) | Optional | Valid Category ID | Default vehicle class pairing |
+  | `isMerchantOWNED` | Boolean | Optional | Default `false` | True if company-employed fleet driver |
+
+##### Request Body Example:
+```json
+{
+  "firstName": "Vikram",
+  "lastName": "Rathore",
+  "phoneNo": "9819876543",
+  "countryCode": "+91",
+  "email": "vikram.rathore@example.com",
+  "gender": "MALE",
+  "dateOfBirth": "1991-03-25",
+  "cityId": "cm2city001",
+  "vehicleCategoryId": "cm2veh001",
+  "isMerchantOWNED": true
+}
+```
+
+##### Response Payload Preview (`201 Created`):
+```json
+{
+  "status": true,
+  "message": "Driver created successfully",
+  "data": {
+    "id": "cm2drv002",
+    "displayId": "DRV-5042",
+    "fullName": "Vikram Rathore",
+    "phoneNo": "9819876543",
+    "status": "INACTIVE",
+    "onboardingStatus": "PENDING_DOCUMENTS",
+    "isMerchantOWNED": true
+  }
+}
+```
+
+---
+
+#### 4. Complete Driver Details
+- **Method:** `GET`
+- **Path:** `/v1/merchant/drivers/details`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Description |
+  |---|---|---|---|
+  | `id` | String (UUID) | **Required** | Target driver unique identifier (`driverId`) |
+
+##### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Driver details fetched successfully",
+  "data": {
+    "id": "cm2drv001",
+    "displayId": "DRV-5041",
+    "fullName": "Suresh Patil",
+    "email": "suresh.patil@example.com",
+    "phoneNo": "9822334455",
+    "status": "ACTIVE",
+    "isOnline": true,
+    "isMerchantOWNED": true,
+    "gender": "MALE",
+    "dateOfBirth": "1988-11-04",
+    "assignedVehicle": {
+      "id": "cm2veh992",
+      "model": "Maruti Dzire",
+      "plateNumber": "MH02AB1234",
+      "category": "Sedan Prime"
+    },
+    "wallet": {
+      "balance": 1850.00,
+      "currency": "INR"
+    },
+    "stats": {
+      "totalTrips": 160,
+      "completedTrips": 142,
+      "acceptanceRate": 92.4,
+      "rating": 4.85
+    },
+    "documentSummary": {
+      "totalRequired": 4,
+      "approvedCount": 4,
+      "status": "APPROVED"
+    }
+  }
+}
+```
+
+---
+
+#### 5. Update Driver Information
+- **Method:** `PUT`
+- **Path:** `/v1/merchant/drivers/update`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Request Body Fields:**
+  | Field | Type | Required | Allowed Enums / Validation | Description |
+  |---|---|---|---|---|
+  | `driverId` / `id` | String (UUID) | **Required** | Valid Driver UUID | Target driver ID |
+  | `firstName`, `lastName` | String | Optional | Min 2 chars | Driver name |
+  | `phoneNo`, `countryCode` | String | Optional | 10 digits | Contact phone |
+  | `email` | String | Optional | Valid email | Driver email |
+  | `gender` | String (Enum) | Optional | `MALE`, `FEMALE`, `OTHER` | Gender |
+  | `cityId` | String (UUID) | Optional | Valid City ID | City |
+  | `vehicleCategoryId` | String (UUID) | Optional | Valid Category ID | Vehicle category |
+  | `isMerchantOWNED` | Boolean | Optional | `true`, `false` | Fleet ownership model |
+  | `status` | String (Enum) | Optional | `ACTIVE`, `INACTIVE`, `SUSPENDED` | Profile status |
+
+##### Request Body Example:
+```json
+{
+  "id": "cm2drv001",
+  "vehicleCategoryId": "cm2veh002",
+  "isMerchantOWNED": true,
+  "status": "ACTIVE"
+}
+```
+
+---
+
+#### 6. Driver Lifecycle Gatekeeper Actions
+- **Approve Driver (Gatekeeper):**
+  - **Method:** `PATCH`
+  - **Path:** `/v1/merchant/drivers/approve`
+  - **Request Body:** `{ "id": "cm2drv001" }`
+  - **Business Logic:** System verifies that all required KYC documents are approved. If complete $\rightarrow$ activates driver.
+- **Reject Driver Application:**
+  - **Method:** `PATCH`
+  - **Path:** `/v1/merchant/drivers/reject`
+  - **Request Body:** `{ "id": "cm2drv001", "reason": "Failed background verification check" }`
+- **Block Driver (Force Offline):**
+  - **Method:** `PATCH`
+  - **Path:** `/v1/merchant/drivers/block`
+  - **Request Body:** `{ "id": "cm2drv001", "reason": "Rash driving and passenger safety complaint" }`
+  - **Side Effects:** Sets `isOnline = false`, terminates active dispatch matching, and writes an audit log.
+- **Unblock Driver:**
+  - **Method:** `PATCH`
+  - **Path:** `/v1/merchant/drivers/unblock`
+  - **Request Body:** `{ "id": "cm2drv001" }`
+
+---
+
+### Section B: KYC Document Verification Pipeline
+
+#### 7. List Driver KYC Documents
+- **Method:** `GET`
+- **Path:** `/v1/merchant/drivers/documents`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Description |
+  |---|---|---|---|
+  | `driverId` | String (UUID) | **Required** | The driver whose document submissions are to be listed |
+
+##### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Driver documents fetched successfully",
+  "data": [
+    {
+      "documentId": "cm2doc001",
+      "documentRuleId": "cm2rule001",
+      "documentName": "Commercial Driving License",
+      "documentNumber": "DL-142023009988",
+      "status": "APPROVED",
+      "frontImageUrl": "https://storage.rideswift.com/docs/license_front.png",
+      "backImageUrl": "https://storage.rideswift.com/docs/license_back.png",
+      "expiryDate": "2030-05-14",
+      "updatedAt": "2026-08-10T11:00:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+#### 8. Driver Document Verification Summary
+- **Method:** `GET`
+- **Path:** `/v1/merchant/drivers/documents/summary`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:** `driverId` (Required UUID)
+
+##### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Driver document summary fetched successfully",
+  "data": {
+    "driverId": "cm2drv001",
+    "overallStatus": "PENDING_REVIEW",
+    "totalRequired": 4,
+    "approvedCount": 3,
+    "pendingCount": 1,
+    "rejectedCount": 0,
+    "documents": [
+      {
+        "documentId": "cm2doc001",
+        "documentName": "Driving License",
+        "status": "APPROVED"
+      },
+      {
+        "documentId": "cm2doc002",
+        "documentName": "Police Background Verification",
+        "status": "PENDING"
+      }
+    ]
+  }
+}
+```
+
+---
+
+#### 9. Inspect Single Document Details & Audit Logs
+- **Get Document Details:**
+  - **Method:** `GET`
+  - **Path:** `/v1/merchant/drivers/documents/:documentId`
+- **Get Document Review Audit Logs:**
+  - **Method:** `GET`
+  - **Path:** `/v1/merchant/drivers/documents/:documentId/logs`
+
+##### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Document logs fetched successfully",
+  "data": [
+    {
+      "logId": "cm2log001",
+      "action": "DOCUMENT_REUPLOAD_REQUESTED",
+      "reason": "Front photo of license is blurred and text is illegible",
+      "reviewedBy": {
+        "fullName": "Fleet Manager",
+        "email": "manager@quickcity.com"
+      },
+      "createdAt": "2026-08-08T09:30:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+#### 10. Document Verification Review Actions
+- **Approve Document:**
+  - **Method:** `PATCH`
+  - **Path:** `/v1/merchant/drivers/documents/:documentId/approve`
+  - **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+  - **Payload:** `{}` (No body required)
+  - **Business Check:** Validates completeness (non-empty front image, back image, document number, and unexpired validity).
+- **Reject Document:**
+  - **Method:** `PATCH`
+  - **Path:** `/v1/merchant/drivers/documents/:documentId/reject`
+  - **Request Body:**
+    ```json
+    {
+      "reason": "Commercial driving license expired on 2025-12-31"
+    }
+    ```
+- **Request Document Re-upload (with Mobile Push Notification):**
+  - **Method:** `PATCH`
+  - **Path:** `/v1/merchant/drivers/documents/:documentId/reupload`
+  - **Request Body:**
+    ```json
+    {
+      "reason": "Aadhar Card back photo is cropped and QR code is missing"
+    }
+    ```
+
+---
+
+### Section C: Driver History, Financial Ledgers & Export
+
+#### 11. Driver Ride History
+- **Method:** `GET`
+- **Path:** `/v1/merchant/drivers/ride-history`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Allowed Enums / Values | Description |
+  |---|---|---|---|---|
+  | `driverId` | String (UUID) | **Required** | Valid Driver UUID | Target driver |
+  | `bookingType` | String (Enum) | Optional | `NORMAL`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL` | Service type |
+  | `fromDate`, `toDate` | String (ISO) | Optional | `YYYY-MM-DD` | Date range |
+  | `page`, `limit` | Integer | Optional | Default `1`, `10` | Pagination |
+
+##### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Ride history fetched successfully",
+  "data": {
+    "items": [
+      {
+        "bookingId": "cm2bk0099",
+        "displayId": "BK-9912",
+        "status": "COMPLETED",
+        "bookingType": "NORMAL",
+        "fare": 320.00,
+        "finalFare": 320.00,
+        "driverEarnings": 272.00,
+        "merchantCommission": 48.00,
+        "rating": 5,
+        "pickupAddress": "Terminal 2, Mumbai Airport",
+        "dropAddress": "Bandra Kurla Complex",
+        "completedAt": "2026-09-18T15:10:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 142,
+      "totalPages": 15
+    }
+  }
+}
+```
+
+---
+
+#### 12. Driver Wallet Transactions
+- **Method:** `GET`
+- **Path:** `/v1/merchant/drivers/wallet-transactions`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:** `driverId` (Required UUID), `fromDate`, `toDate`, `page`, `limit`
+
+##### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Wallet transactions fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "cm2wtx001",
+        "amount": 272.00,
+        "type": "CREDIT",
+        "transactionType": "Ride Earnings",
+        "balanceAfter": 1850.00,
+        "description": "Payout for ride BK-9912",
+        "createdAt": "2026-09-18T15:15:00.000Z"
+      },
+      {
+        "id": "cm2wtx002",
+        "amount": 500.00,
+        "type": "DEBIT",
+        "transactionType": "Payout Withdrawal",
+        "balanceAfter": 1578.00,
+        "description": "Bank transfer to HDFC Account ****8821",
+        "createdAt": "2026-09-16T18:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 45,
+      "totalPages": 5
+    }
+  }
+}
+```
+
+---
+
+#### 13. Reporting & Fleet Exports
+
+The Driver Fleet Management module provides streaming Excel (`.xlsx`) exports for operational reporting, compliance audits, and driver earnings settlements.
+
+---
+
+### 13.1 Export Master Driver Fleet Roster
+
+`GET /v1/merchant/drivers/export`
+
+Streams a multi-column Excel spreadsheet of all registered fleet drivers matching the caller's applied filters.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `search` | `string` | Optional | None | Free text string | Matches driver display ID, full name, phone number, or vehicle plate. |
+| `status` | `string` | Optional | None | `APPROVED`, `PENDING`, `REJECTED`, `BLOCKED`, `SUSPENDED` | Driver onboarding / compliance state. |
+| `isOnline` | `string` | Optional | None | `true`, `false` | Real-time driver availability status. |
+| `cityId` | `string` | Optional | None | City UUID | Filter drivers operating in a specific city. |
+| `serviceTypeId` | `string` | Optional | None | Service UUID | Filter drivers linked to a specific vehicle category. |
+| `fromDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Lower bound onboarding timestamp. |
+| `toDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Upper bound onboarding timestamp. |
+
+#### Streaming Response Headers
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+Content-Disposition: attachment; filename="manage-drivers-2026-03-01.xlsx"
+```
+
+#### Generated Spreadsheet Columns & Formatting
+
+| Column Header | Key / Data Type | Formatting / Width | Description |
+|---|---|---|---|
+| `Driver ID` | `string` | Width: 16 | Driver display ID (e.g. `DRV-9012`). |
+| `Name` | `string` | Width: 24 | Driver full name. |
+| `Vehicle` | `string` | Width: 28 | Assigned vehicle model & plate registration. |
+| `Trips` | `integer` | Width: 12, Format: `0` | Completed lifetime trips count. |
+| `Rating` | `decimal` | Width: 12, Format: `0.0` | Driver passenger rating. |
+| `Earnings` | `decimal` | Width: 16, Format: `0.00` | Net driver earnings in INR. |
+| `Status` | `string` | Width: 14 | Compliance status (`APPROVED`, `PENDING`, `REJECTED`). |
+| `Online` | `string` | Width: 12 | Shift status (`ONLINE` or `OFFLINE`). |
+| `City` | `string` | Width: 18 | Operating base city. |
+| `Joined At` | `timestamp` | Width: 24, Format: `dd mmm yyyy, hh:mm AM/PM` | Driver registration date. |
+
+#### Business Logic
+- Scopes driver records strictly to `req.merchantId`.
+- Fetches driver profiles, active vehicle assignments, and real-time location shift state.
+- Formats monetary values with standard two-decimal precision.
+- Streams `.xlsx` document directly into response stream.
+
+---
+
+### 13.2 Export Driver Trip Performance Statement
+
+`GET /v1/merchant/drivers/ride-history/export`
+
+Exports complete trip history and billing allocations for a specific fleet driver as an Excel workbook.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `driverId` | `string` | **Required** | None | Driver UUID | Target driver identifier (`driverId`). |
+| `search` | `string` | Optional | None | Free text string | Matches booking ID or passenger name. |
+| `status` | `string` | Optional | None | `COMPLETED`, `CANCELLED`, `REJECTED` | Ride status filter. |
+| `rideType` | `string` | Optional | None | `local`, `airport`, `rental`, `outstation`, `parcel` | Service type category. |
+| `fromDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Trip start date. |
+| `toDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Trip end date. |
+
+#### Streaming Response Headers
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+Content-Disposition: attachment; filename="manage-driver-rides-2026-03-01.xlsx"
+```
+
+#### Generated Spreadsheet Columns & Formatting
+
+| Column Header | Key / Data Type | Formatting / Width | Description |
+|---|---|---|---|
+| `Ride ID` | `string` | Width: 16 | Booking display ID (e.g. `BK-9912`). |
+| `Rider` | `string` | Width: 24 | Passenger full name. |
+| `Route` | `string` | Width: 42 | Pickup address → Dropoff address. |
+| `Type` | `string` | Width: 16 | Service variant (e.g. `LOCAL`, `AIRPORT`). |
+| `Fare` | `decimal` | Width: 14, Format: `0.00` | Billed trip amount in INR. |
+| `Status` | `string` | Width: 18 | Trip fulfillment state. |
+| `Date` | `timestamp` | Width: 24, Format: `dd mmm yyyy, hh:mm AM/PM` | Trip start or completion timestamp. |
+
+#### Business Logic
+- Verifies driver exists and belongs to `req.merchantId`. Returns `404 Not Found` if missing.
+- Extracts all driver trip legs and compiles ride routes.
+- Streams compiled Excel spreadsheet.
+
+---
+
+### 13.3 Export Driver Payout & Wallet Statement
+
+`GET /v1/merchant/drivers/wallet-transactions/export`
+
+Exports all driver earnings deposits, commission deductions, cash trip liabilities, and bank withdrawal transfers.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `driverId` | `string` | **Required** | None | Driver UUID | Target driver identifier (`driverId`). |
+| `search` | `string` | Optional | None | Free text string | Filter by transaction description or reference ID. |
+| `type` | `string` | Optional | None | `CREDIT`, `DEBIT` | Transaction direction filter. |
+| `fromDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Start timestamp. |
+| `toDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | End timestamp. |
+
+#### Streaming Response Headers
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+Content-Disposition: attachment; filename="manage-driver-wallet-transactions-2026-03-01.xlsx"
+```
+
+#### Generated Spreadsheet Columns & Formatting
+
+| Column Header | Key / Data Type | Formatting / Width | Description |
+|---|---|---|---|
+| `Type` | `string` | Width: 24 | Transaction classification (`Ride Payout`, `Withdrawal`, `Commission`). |
+| `Amount` | `decimal` | Width: 16, Format: `0.00` | Amount (Negative red for deductions, Positive green for credits). |
+| `Method` | `string` | Width: 18 | Transaction mechanism (`Bank Transfer`, `Wallet`, `Cash`). |
+| `Date` | `timestamp` | Width: 22, Format: `dd mmm yyyy` | Settlement timestamp. |
+| `Description` | `string` | Width: 36 | Contextual booking or bank transfer description. |
+
+#### Business Logic
+- Verifies driver existence under tenant.
+- Calculates net balances and colors debit / credit amounts accordingly.
+- Streams binary Excel output to caller.
+
+---
+
+## UI Representation & Flow
+
+1. **Fleet Roster Screen:**
+   - Filter bar with Status selector (`ALL`, `APPROVED`, `PENDING`, `REJECTED`, `ONLINE`, `BLOCKED`), Fleet Ownership tab (`Company Owned` vs `Independent Partners`), City filter, and Search input.
+   - Interactive table with Driver Avatar, Display ID, Full Name, Contact Info, Assigned Vehicle Category, Live Online Toggle, Rating Stars, Verification Status Pill (`3/4 Approved`), and Context Menu.
+2. **KYC Verification Review Screen:**
+   - Visual compliance checklist for DL, Aadhar, PCC, and RC.
+   - High-resolution dual image viewer with zoom/pan controls.
+   - Action buttons: `Approve Document`, `Reject Document` (reason modal), and `Request Re-upload` (notifies driver app).
+   - Once all documents reach `APPROVED`, the top `Approve Driver` button turns green and is unlocked.
+3. **Driver Performance Dossier:**
+   - Lifetime stats (total rides, cancellation rate, customer rating gauge).
+   - Ride history tab with earnings split.
+   - Cash collection reconciliation tab and Wallet payout history.

@@ -1,0 +1,104 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/Manage Plans" />
+
+# Manage Plans
+
+## Purpose
+
+The **Manage Plans** module allows the SaaS Super Admin to configure multi-tenant subscription tiers. Admins define subscription fees, duration, bundled platform resources (SMS, Google Maps API tokens), and modular service capabilities (`LOCAL_RIDE`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`, `LIVE_TRACKING`, `SCHEDULED_BOOKING`) available to each merchant tenant.
+
+## Scope
+
+- **Subscription Tiers Lifecycle:** Create, list, inspect, update, activate/deactivate, and delete SaaS subscription plans.
+- **Service Bundling:** Configure modular feature flags per plan (`LOCAL_RIDE`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`, `LIVE_TRACKING`, `SCHEDULED_BOOKING`).
+- **Access & Token Quotas:** Specify web access, mobile app access permissions, and token allowances (`includedSmsTokens`, `includedGoogleTokens`).
+- **Direct Merchant Provisioning:** Manually activate a plan subscription for a specific merchant.
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/admin/plan/plan.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/plan/plan.routes.js)
+- **Controller:** [`src/api/v1/controller/admin/plan/plan.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/plan/plan.controller.js)
+- **Helper:** [`src/api/v1/helper/admin/plan/plan.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/plan/plan.helper.js)
+- **Formatter:** [`src/api/v1/formatters/admin/plan/plan.formatter.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/formatters/admin/plan/plan.formatter.js)
+- **RBAC Permission:** [`src/api/v1/constants/rbac.constant.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/constants/rbac.constant.js) (`rbacModules.SETTINGS`)
+
+## API Endpoints
+
+### 1. List All SaaS Plans
+- **Method:** `GET`
+- **Path:** `/v1/plan/get-all`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+- **Query Parameters:** `status` (`ACTIVE` / `INACTIVE`), `search`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "SaaS plans fetched successfully.",
+  "data": [
+    {
+      "id": "cm2plan001",
+      "name": "Growth Plan",
+      "slug": "growth-tier",
+      "description": "Ideal for mid-sized taxi businesses with multi-service needs",
+      "price": 4999.00,
+      "durationInDays": 30,
+      "webAccess": true,
+      "appAccess": true,
+      "includedSmsTokens": 5000,
+      "includedGoogleTokens": 10000,
+      "services": [
+        "LOCAL_RIDE",
+        "RENTAL",
+        "AIRPORT",
+        "LIVE_TRACKING"
+      ],
+      "status": "ACTIVE",
+      "createdAt": "2026-08-10T08:00:00.000Z",
+      "updatedAt": "2026-09-01T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+### 2. Create SaaS Plan
+- **Method:** `POST`
+- **Path:** `/v1/plan/create`
+- **Request Body:**
+```json
+{
+  "name": "Enterprise Suite",
+  "slug": "enterprise-suite",
+  "description": "Full access to all fleet, outstation, parcel and airport operations",
+  "price": 14999.00,
+  "durationInDays": 365,
+  "webAccess": true,
+  "appAccess": true,
+  "includedSmsTokens": 50000,
+  "includedGoogleTokens": 100000,
+  "services": [
+    "LOCAL_RIDE",
+    "RENTAL",
+    "OUTSTATION",
+    "AIRPORT",
+    "PARCEL",
+    "LIVE_TRACKING",
+    "SCHEDULED_BOOKING"
+  ]
+}
+```
+
+### 3. Additional Plan Operations
+- `GET /v1/plan/get/:id` — Retrieve comprehensive details of a single plan.
+- `PUT /v1/plan/update/:id` — Update pricing, token quotas, and active services.
+- `PATCH /v1/plan/toggle-status/:id` — Toggle plan availability (`ACTIVE` / `INACTIVE`).
+- `DELETE /v1/plan/delete/:id` — Delete / Archive an unused plan.
+- `GET /v1/plan/service-options` — List all allowable service flag options for UI selection.
+- `POST /v1/plan/activate-subscription` — Manually attach an active subscription to a merchant tenant.
+
+## UI Panel Representation
+
+- **Plans Catalog Table:** Displays Name, Slug, Price / Duration, Service Badges, Status Pill (`ACTIVE` / `INACTIVE`), and Action Menu.
+- **Plan Configuration Modal / Drawer:** Inputs for Pricing, Quotas, Checkbox Matrix for Supported Services (`LOCAL_RIDE`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`).
+- **Subscription Provisioning Modal:** Select Merchant, Choose Plan, Set Start Date and execute immediate subscription activation.

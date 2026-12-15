@@ -1,0 +1,292 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Emergency Contact" />
+
+# Passenger SOS Emergency Contacts Management
+
+The **Passenger Emergency Contacts Module** provides critical in-ride safety and SOS dispatch capabilities for mobile riders. Passengers can designate trusted family members, friends, or guardians to receive automated real-time SMS alerts, live GPS ride tracking links, and emergency dispatches whenever the passenger triggers an in-app SOS alarm during an active trip.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All emergency contact routes under `/v1/passenger/emergency-contacts` and `/v1/profile/emergency-contacts` are secured by enterprise middlewares:
+- `firebaseAuthMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.user`.
+- `requireAnyRole(['PASSENGER'])`: Enforces passenger role-based access control.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and binds `req.merchantId` to maintain strict tenant data boundaries.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS tier permits mobile app passenger operations.
+
+---
+
+## 1. Emergency Contacts APIs
+
+### 1.1 List Passenger Emergency Contacts
+
+`GET /v1/passenger/emergency-contacts`
+
+*(Alias: `GET /v1/profile/emergency-contacts`)*
+
+Retrieves all registered trusted contacts for the authenticated passenger, indicating primary SOS contact designation and relationship metadata.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Scopes lookup strictly to `userId = req.user.uid`.
+- Eagerly loads all matching contacts from the `EmergencyContact` table ordered by `createdAt: 'asc'`.
+- Formats records using `emergencyContactResponseFormatter`, surfacing `isPrimary` flags, international dialing country codes, and relationship tags.
+- Returns formatted contact rows alongside a `summary` object containing `totalRows`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Emergency contacts fetched successfully",
+  "data": {
+    "rows": [
+      {
+        "id": "emg_cnt_881920aabb",
+        "userId": "usr_c89123aabbcc",
+        "name": "Kavita Rao",
+        "phoneNo": "9811002233",
+        "countryCode": "+91",
+        "relationship": "Mother",
+        "email": "kavita.rao@example.com",
+        "isPrimary": true,
+        "createdAt": "2026-01-10T12:00:00.000Z",
+        "updatedAt": "2026-01-10T12:00:00.000Z"
+      },
+      {
+        "id": "emg_cnt_881921aabb",
+        "userId": "usr_c89123aabbcc",
+        "name": "Rahul Rao",
+        "phoneNo": "9822334455",
+        "countryCode": "+91",
+        "relationship": "Brother",
+        "email": null,
+        "isPrimary": false,
+        "createdAt": "2026-02-14T14:30:00.000Z",
+        "updatedAt": "2026-02-14T14:30:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 2
+    }
+  }
+}
+```
+
+---
+
+### 1.2 Get Emergency Contacts by User ID (Support & Safety Dispatch)
+
+`GET /v1/passenger/emergency-contacts/:userId`
+
+*(Alias: `GET /v1/profile/emergency-contacts/:userId`)*
+
+Enables authorized dispatch systems and the authenticated passenger to retrieve trusted contacts for a specified user identifier during active incident investigations.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `userId` | `string` | **Required** | User UID string corresponding to the passenger profile. |
+
+#### Business Logic
+- Validates `userId` string presence.
+- Queries `EmergencyContact` table matching `userId`.
+- Returns contact list and total count summary.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Emergency contacts fetched successfully",
+  "data": {
+    "rows": [
+      {
+        "id": "emg_cnt_881920aabb",
+        "userId": "usr_c89123aabbcc",
+        "name": "Kavita Rao",
+        "phoneNo": "9811002233",
+        "countryCode": "+91",
+        "relationship": "Mother",
+        "email": "kavita.rao@example.com",
+        "isPrimary": true,
+        "createdAt": "2026-01-10T12:00:00.000Z",
+        "updatedAt": "2026-01-10T12:00:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Add Emergency Contact
+
+`POST /v1/passenger/emergency-contacts`
+
+*(Alias: `POST /v1/profile/emergency-contacts`)*
+
+Registers a new trusted contact into the passenger's SOS emergency notification list. Automatically designates the first contact as `isPrimary = true`.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "name": "Rahul Rao",
+  "phoneNo": "9822334455",
+  "countryCode": "+91",
+  "relationship": "Brother",
+  "email": "rahul.rao@example.com",
+  "isPrimary": false
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `name` | `string` | **Required** | None | Max: 100 chars | Full legal name of the trusted emergency contact. |
+| `phoneNo` | `string` | **Required** | None | 10-15 digits | Mobile telephone number to receive emergency SMS and calls. |
+| `countryCode` | `string` | Optional | `+91` | Format: `+` followed by 1-4 digits | International dialing code. |
+| `relationship` | `string` | Optional | None | Free text string | Relationship to the passenger (e.g. `Parent`, `Spouse`, `Sibling`, `Friend`). |
+| `email` | `string` | Optional | None | Valid email | Optional email address to receive emergency incident reports. |
+| `isPrimary` | `boolean` | Optional | `false` | `true` or `false` | If `true`, sets this contact as the primary recipient for automated SOS calls. |
+
+#### Business Logic
+- Normalizes phone number and country code formatting.
+- **Duplicate Prevention:** Checks if a contact with the same normalized `phoneNo` already exists for this passenger. If duplicate found, returns `400 Bad Request` (`"Emergency contact already exists"`).
+- **Primary Contact Auto-Promotion:** If the passenger currently has 0 contacts, the newly created contact is automatically assigned `isPrimary: true`.
+- **Primary Contact Rebalancing:** If `isPrimary: true` is passed and other contacts exist, updates all other contacts for this user to `isPrimary: false` so that exactly one primary contact is active.
+- Persists record in `EmergencyContact` table and returns formatted response.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Emergency contact added successfully",
+  "data": {
+    "id": "emg_cnt_881921aabb",
+    "userId": "usr_c89123aabbcc",
+    "name": "Rahul Rao",
+    "phoneNo": "9822334455",
+    "countryCode": "+91",
+    "relationship": "Brother",
+    "email": "rahul.rao@example.com",
+    "isPrimary": false,
+    "createdAt": "2026-03-21T12:45:00.000Z",
+    "updatedAt": "2026-03-21T12:45:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.4 Update Emergency Contact
+
+`PUT /v1/passenger/emergency-contacts/:contactId`
+
+*(Alias: `PUT /v1/profile/emergency-contacts/:contactId`)*
+
+Modifies contact coordinates, relationship label, or toggles primary SOS status.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `contactId` | `string` | **Required** | UUID identifier of the emergency contact record to update. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "name": "Rahul Rao",
+  "phoneNo": "9822334499",
+  "countryCode": "+91",
+  "relationship": "Spouse",
+  "email": "rahul.rao@example.com",
+  "isPrimary": true
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `name` | `string` | Optional | Max: 100 chars | Updated contact name. |
+| `phoneNo` | `string` | Optional | 10-15 digits | Updated contact telephone number. |
+| `countryCode` | `string` | Optional | Format: `+` followed by digits | Updated international dialing country code. |
+| `relationship` | `string` | Optional | String | Updated relationship classification. |
+| `email` | `string` | Optional | Valid email or `null` | Updated email address. |
+| `isPrimary` | `boolean` | Optional | `true` or `false` | Sets contact as the primary emergency contact. |
+
+#### Business Logic
+- Verifies contact exists and belongs to calling passenger (`userId = req.user.uid`). Returns `404 Not Found` if missing.
+- Confirms that the updated phone number does not collide with another contact belonging to the same passenger.
+- If `isPrimary` is updated to `true`, automatically demotes all other contacts of this passenger to `isPrimary = false`.
+- Updates record in `EmergencyContact` table.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Emergency contact updated successfully",
+  "data": {
+    "id": "emg_cnt_881921aabb",
+    "userId": "usr_c89123aabbcc",
+    "name": "Rahul Rao",
+    "phoneNo": "9822334499",
+    "countryCode": "+91",
+    "relationship": "Spouse",
+    "email": "rahul.rao@example.com",
+    "isPrimary": true,
+    "createdAt": "2026-03-21T12:45:00.000Z",
+    "updatedAt": "2026-03-21T12:50:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.5 Delete Emergency Contact
+
+`DELETE /v1/passenger/emergency-contacts/:contactId`
+
+*(Alias: `DELETE /v1/profile/emergency-contacts/:contactId`)*
+
+Permanently deletes a contact from the passenger's trusted SOS list.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `contactId` | `string` | **Required** | Target emergency contact UUID to remove. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no parameters and an empty request body `{}`.
+
+#### Business Logic
+- Verifies contact exists and belongs strictly to the caller (`userId = req.user.uid`). Returns `404 Not Found` if not owned by caller.
+- Deletes contact row from `EmergencyContact`.
+- Returns confirmation response.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Emergency contact deleted successfully",
+  "data": null
+}
+```

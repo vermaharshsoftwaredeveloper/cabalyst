@@ -1,0 +1,54 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Merchant Management/App Wise/Route Map" />
+
+# Route Map
+
+## Platform admin route
+
+Merchant management is mounted under the admin route tree:
+
+```text
+/api/v1/manageMerchants
+```
+
+## Current merchant admin endpoints
+
+- `POST /create`
+- `PUT /update`
+- `GET /details`
+- `GET /get-all`
+- `PATCH /block`
+- `PATCH /unblock`
+- `PATCH /features`
+- `DELETE /delete`
+
+## Main route file
+
+- `src/api/v1/routes/admin/manageMerchants/manageMerchants.routes.js`
+
+## Main controller file
+
+- `src/api/v1/controller/admin/manageMerchants/manageMerchants.controller.js`
+
+## Main helper file
+
+- `src/api/v1/helper/admin/manageMerchants/manageMerchants.helper.js`
+
+## Current route behavior
+
+- create merchant
+- update merchant details
+- fetch merchant list
+- fetch merchant details
+- block merchant
+- unblock merchant
+- update merchant features
+- soft delete merchant
+
+## What is still missing
+
+- merchant self-service routes
+- merchant dashboard route tree
+- merchant-specific booking, driver, and user endpoints
+- feature-gated route wrappers for tenant modules

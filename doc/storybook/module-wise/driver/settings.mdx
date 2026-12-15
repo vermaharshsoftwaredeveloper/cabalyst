@@ -1,0 +1,199 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Settings" />
+
+# Driver App Settings & Operational Preferences
+
+The **Driver App Settings Module** manages driver-centric application preferences, UI localization language selection, back-to-back automated trip dispatch chaining, loud audio alert notifications for incoming radar offers, and "Destination Mode" (end-of-day destination filter matching rides towards home).
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All settings endpoints under `/v1/driverSettings` are protected by enterprise middlewares:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Confirms driver account is in good standing.
+- `requireAnyRole(['DRIVER'])`: Restricts endpoint access strictly to active drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS subscription entitles mobile driver app access.
+
+---
+
+## 1. Driver Preferences & Configuration APIs
+
+### 1.1 Get Driver Application Settings
+
+`GET /v1/driverSettings`
+
+Retrieves the driver's current preferences, including language selection, destination mode filters, and auto-dispatch options.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves calling driver identity from `req.user.uid`.
+- Upserts and loads the `DriverSetting` record for this driver with default values if not previously provisioned.
+- Eagerly includes `language` relation (`LanguageDirectory`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver settings fetched successfully.",
+  "data": {
+    "settings": {
+      "id": "dset_991823aabb",
+      "driverId": "usr_drv_881923aabbcc",
+      "languageId": "lang_hi_01",
+      "language": {
+        "id": "lang_hi_01",
+        "name": "Hindi",
+        "key": "hi",
+        "code": "hi-IN",
+        "nativeName": "हिन्दी",
+        "isDefault": false
+      },
+      "endOfDayDestination": "Sector 62, Noida, Uttar Pradesh",
+      "backToBackTrips": true,
+      "notificationSounds": true,
+      "createdAt": "2026-01-10T10:00:00.000Z",
+      "updatedAt": "2026-03-22T11:45:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.2 Update Driver Settings & Preferences
+
+`PUT /v1/driverSettings`
+
+Updates the driver's UI language, destination mode target, audio sound alerts, or back-to-back trip chain preferences.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "languageId": "lang_en_01",
+  "endOfDayDestination": "Indirapuram, Ghaziabad, Uttar Pradesh",
+  "backToBackTrips": true,
+  "notificationSounds": true
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `languageId` | `string` | Optional | None | Language UUID / null | Selected app localization language from `LanguageDirectory`. |
+| `endOfDayDestination` | `string` | Optional | None | Max: 150 chars / null | Target address for towards-home destination mode dispatch matching. |
+| `backToBackTrips` | `boolean` | Optional | `false` | `true` or `false` | If enabled, driver can receive subsequent dispatch requests while finishing current ride. |
+| `notificationSounds` | `boolean` | Optional | `true` | `true` or `false` | Audio chime / loud ringtone alert for incoming dispatch radar offers. |
+
+#### Business Logic
+- Validates payload with `settingsSchema` (Zod schema).
+- If `languageId` is provided, verifies that language exists in `LanguageDirectory` and `isActive === true`.
+- Upserts the driver's `DriverSetting` record with the provided settings.
+- Returns the updated settings state with formatted language details.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver settings updated successfully.",
+  "data": {
+    "settings": {
+      "id": "dset_991823aabb",
+      "driverId": "usr_drv_881923aabbcc",
+      "languageId": "lang_en_01",
+      "language": {
+        "id": "lang_en_01",
+        "name": "English",
+        "key": "en",
+        "code": "en-US",
+        "nativeName": "English",
+        "isDefault": true
+      },
+      "endOfDayDestination": "Indirapuram, Ghaziabad, Uttar Pradesh",
+      "backToBackTrips": true,
+      "notificationSounds": true,
+      "updatedAt": "2026-03-22T12:50:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Clear End-of-Day Destination (Disable Towards-Home Mode)
+
+`DELETE /v1/driverSettings/end-of-day-destination`
+
+Clears the configured towards-home destination address, returning the driver to open omnidirectional radar dispatch matching.
+
+#### Path & Query Parameters / Request Body
+
+This endpoint takes no parameters and an empty request body `{}`.
+
+#### Business Logic
+- Sets `endOfDayDestination = null` on the driver's settings.
+- Returns updated settings state.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "End-of-day destination cleared successfully.",
+  "data": {
+    "settings": {
+      "id": "dset_991823aabb",
+      "driverId": "usr_drv_881923aabbcc",
+      "endOfDayDestination": null,
+      "backToBackTrips": true,
+      "notificationSounds": true
+    }
+  }
+}
+```
+
+---
+
+### 1.4 Reset Driver Settings to Platform Defaults
+
+`POST /v1/driverSettings/reset`
+
+Restores all driver application settings to platform default configurations.
+
+#### Path & Query Parameters / Request Body
+
+This endpoint takes no parameters and an empty request body `{}`.
+
+#### Business Logic
+- Resets `languageId = null` (falls back to tenant default language).
+- Clears `endOfDayDestination = null`.
+- Resets `backToBackTrips = false` and `notificationSounds = true`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver settings reset successfully.",
+  "data": {
+    "settings": {
+      "id": "dset_991823aabb",
+      "driverId": "usr_drv_881923aabbcc",
+      "languageId": null,
+      "language": null,
+      "endOfDayDestination": null,
+      "backToBackTrips": false,
+      "notificationSounds": true
+    }
+  }
+}
+```

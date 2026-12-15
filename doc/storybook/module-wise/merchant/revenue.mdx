@@ -1,0 +1,468 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Revenue" />
+
+# Merchant Revenue & Driver Subscriptions
+
+## Module Overview
+
+The **Merchant Revenue** module governs the core monetization mechanics for a SaaS Merchant tenant. It manages the dual-mode business configuration (`COMMISSION` vs `SUBSCRIPTION`), driver commission rates, platform fee surcharges, tax invoicing parameters, the complete **Driver Subscription Plan** creation and management lifecycle, and automated PDF purchase tax invoices.
+
+---
+
+## Architectural Principles & Dual Business Models
+
+Every merchant operates under one of two core revenue models:
+
+### 1. Commission Model (`COMMISSION`)
+- The merchant retains a percentage commission from every trip completed by drivers (`commissionRate`, 0% to 100%).
+- Supports a flat platform fee per ride (`platformFee`).
+- Configures regulatory goods and services tax (GST) on commissions (`gstOnCommission`) and platform fees (`gstOnPlatformFee`).
+- Allows dispatchers to toggle whether GST is displayed transparently inside upfront rider fare estimates (`includeGstInFareEstimate`).
+
+### 2. Subscription Model (`SUBSCRIPTION`)
+- Drivers do not pay per-ride commissions; instead, they purchase recurring membership plans (`dailyPrice`, `weeklyPrice`, `monthlyPrice`) to access merchant dispatch.
+- The merchant configures GST on driver subscription purchases (`gstOnSubscription`).
+- Provides full administrative lifecycle controls to create, price, update, and soft-delete subscription plans tailored to specific vehicle categories and operating cities.
+- Generates downloadable compliance tax invoice PDFs using `pdfmake` for every purchase transaction.
+
+---
+
+## Role & Web Access Permissions
+
+- **Revenue Settings (`/revenueSetting`)**: Protected by `requirePermission('SETTINGS', operation, { allowRoles: ['MERCHANT_OWNER', 'MERCHANT_ADMIN'] })`.
+- **Driver Subscriptions (`/driver-subscriptions/*`)**: Protected by `requireMerchantOperation('DRIVER_MANAGEMENT', operation)` with roles `MERCHANT_OWNER`, `MERCHANT_ADMIN`, `MERCHANT_STAFF`.
+
+---
+
+## Exhaustive API Specifications
+
+### 1. Get Merchant Revenue Settings
+
+Retrieves current tax, commission, and revenue model settings for the tenant.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/revenueSetting`
+
+#### Business Logic
+- Queries `Merchant` to inspect `revenueModel`.
+- Upserts and fetches `MerchantRevenueSetting` record.
+- If `revenueModel === "COMMISSION"`, returns commission and platform fee metrics.
+- If `revenueModel === "SUBSCRIPTION"`, returns subscription GST, invoice prefix, and active plan counts.
+
+#### Response Previews by Revenue Model
+
+##### Response Preview: `COMMISSION` Model (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant revenue settings fetched successfully",
+  "data": {
+    "revenueModel": "COMMISSION",
+    "commissionRate": 15,
+    "gstOnCommission": 18,
+    "platformFee": 10,
+    "gstOnPlatformFee": 18,
+    "taxInvoicePrefix": "RS-INV-MUM-",
+    "applyPlatformFeeOnAllRides": true,
+    "includeGstInFareEstimate": true,
+    "updatedAt": "2026-09-21T10:00:00.000Z"
+  }
+}
+```
+
+##### Response Preview: `SUBSCRIPTION` Model (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant revenue settings fetched successfully",
+  "data": {
+    "revenueModel": "SUBSCRIPTION",
+    "gstOnSubscription": 18,
+    "taxInvoicePrefix": "RS-SUB-",
+    "activeDriverPlanCount": 4,
+    "updatedAt": "2026-09-21T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 2. Update Merchant Revenue Settings
+
+Modifies operational revenue and taxation parameters.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/revenueSetting`
+
+#### Request Payloads by Revenue Model
+
+##### Variant A: `COMMISSION` Model Request Body
+
+```json
+{
+  "commissionRate": 15,
+  "gstOnCommission": 18,
+  "platformFee": 10,
+  "gstOnPlatformFee": 18,
+  "taxInvoicePrefix": "RS-INV-MUM-",
+  "applyPlatformFeeOnAllRides": true,
+  "includeGstInFareEstimate": true
+}
+```
+
+###### Field Specifications (`COMMISSION` Model)
+
+| Field | Type | Required | Range / Enum | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `commissionRate` | `Number` | No | `0 - 100` | Percentage deducted from driver trip earnings. |
+| `gstOnCommission` | `Number` | No | `0 - 100` | Tax percentage applied to commission charges. |
+| `platformFee` | `Number` | No | `0+` | Flat booking service fee charged per ride. |
+| `gstOnPlatformFee` | `Number` | No | `0 - 100` | Tax percentage applied to platform fee. |
+| `taxInvoicePrefix` | `String` | No | Text | Prefix for generated tax invoices (e.g. `RS-INV-MUM-`). |
+| `applyPlatformFeeOnAllRides` | `Boolean` | No | `true`, `false` | When true, applies platform fee to every dispatched ride. |
+| `includeGstInFareEstimate` | `Boolean` | No | `true`, `false` | When true, upfront rider estimate displays gross fare inclusive of GST. |
+
+##### Variant B: `SUBSCRIPTION` Model Request Body
+
+```json
+{
+  "gstOnSubscription": 18,
+  "taxInvoicePrefix": "RS-SUB-MUM-"
+}
+```
+
+###### Field Specifications (`SUBSCRIPTION` Model)
+
+| Field | Type | Required | Range | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `gstOnSubscription` | `Number` | No | `0 - 100` | Tax percentage levied on driver membership purchases. |
+| `taxInvoicePrefix` | `String` | No | Text | Prefix for generated subscription purchase receipts. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant revenue settings updated successfully",
+  "data": {
+    "commissionRate": 15,
+    "gstOnCommission": 18,
+    "platformFee": 10,
+    "gstOnPlatformFee": 18,
+    "taxInvoicePrefix": "RS-INV-MUM-",
+    "updatedAt": "2026-09-21T13:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 3. Create Driver Subscription Plan
+
+Creates a new recurring membership tier that merchant drivers can purchase to receive ride dispatches.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/driver-subscriptions/plans`
+
+#### Request Body
+
+```json
+{
+  "vehicleCategoryId": "cat-sedan-001",
+  "countryId": "cntry-in-001",
+  "stateId": "st-mh-01",
+  "cityId": "ct-mum-01",
+  "dailyPrice": 99,
+  "weeklyPrice": 599,
+  "monthlyPrice": 1999,
+  "description": "Prime Sedan Mumbai City All-Access Plan with 0% Commission"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Range / Format | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `vehicleCategoryId` | `String (UUID)` | **Yes** | Valid Master ID | Category of vehicles eligible for this plan. |
+| `countryId` | `String (UUID)` | **Yes** | Valid Country ID | Operating country context. |
+| `stateId` | `String (UUID)` | **Yes** | Valid State ID | Operating state context. |
+| `cityId` | `String (UUID)` | **Yes** | Valid City ID | Target city of operations (must match state hierarchy). |
+| `dailyPrice` | `Number` | No | `0+` | Fee for 24-hour driver access pass. |
+| `weeklyPrice` | `Number` | No | `0+` | Fee for 7-day driver access pass. |
+| `monthlyPrice` | `Number` | No | `0+` | Fee for 30-day driver access pass. |
+| `description` | `String` | No | Text | Marketing title and driver benefits summary. |
+
+#### Business Logic
+1. Verifies merchant operates on `revenueModel === "SUBSCRIPTION"`. Rejects if merchant is on commission model.
+2. Validates `vehicleCategoryId` exists in `VehicleCategoryMaster` and is active.
+3. Validates geographic hierarchy (City → State → Country match).
+4. Creates `DriverSubscriptionPlan` with `isActive: true` and `isDeleted: false`.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Driver subscription plan created successfully.",
+  "data": {
+    "id": "plan-sub-991201",
+    "merchantId": "mer-alpha-123",
+    "vehicleCategoryId": "cat-sedan-001",
+    "cityId": "ct-mum-01",
+    "dailyPrice": 99,
+    "weeklyPrice": 599,
+    "monthlyPrice": 1999,
+    "description": "Prime Sedan Mumbai City All-Access Plan with 0% Commission",
+    "isActive": true,
+    "createdAt": "2026-09-21T13:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 4. Get Driver Subscription Plans List
+
+Lists membership plans configured by this merchant with filtering and search.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/driver-subscriptions/plans`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | Page number. |
+| `limit` | `Integer` | No | `10` | Plans per page (max 100). |
+| `isActive` | `Boolean` | No | `undefined` | Filter active status (`true` / `false`). |
+| `cityId` | `String` | No | `""` | Filter by operating city. |
+| `vehicleCategoryId`| `String` | No | `""` | Filter by vehicle category. |
+| `search` | `String` | No | `""` | Matches description, category name, or city name. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver subscription plans fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "id": "plan-sub-991201",
+        "merchantId": "mer-alpha-123",
+        "dailyPrice": 99,
+        "weeklyPrice": 599,
+        "monthlyPrice": 1999,
+        "description": "Prime Sedan Mumbai City All-Access Plan with 0% Commission",
+        "isActive": true,
+        "vehicleCategory": {
+          "id": "cat-sedan-001",
+          "name": "Sedan Prime"
+        },
+        "city": {
+          "id": "ct-mum-01",
+          "name": "Mumbai"
+        },
+        "createdAt": "2026-09-21T13:30:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 5. Get Driver Subscription Plan Details
+
+Retrieves complete specifications for a single membership plan.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/driver-subscriptions/plans/:id`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | **Yes** | Plan ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver subscription plan details fetched successfully.",
+  "data": {
+    "id": "plan-sub-991201",
+    "merchantId": "mer-alpha-123",
+    "dailyPrice": 99,
+    "weeklyPrice": 599,
+    "monthlyPrice": 1999,
+    "description": "Prime Sedan Mumbai City All-Access Plan with 0% Commission",
+    "isActive": true,
+    "vehicleCategory": {
+      "id": "cat-sedan-001",
+      "name": "Sedan Prime"
+    },
+    "city": {
+      "id": "ct-mum-01",
+      "name": "Mumbai"
+    }
+  }
+}
+```
+
+---
+
+### 6. Update Driver Subscription Plan
+
+Modifies pricing, active status, or description of an existing plan.
+
+- **Method**: `PUT`
+- **Path**: `/v1/merchant/driver-subscriptions/plans/:id`
+
+#### Request Body
+
+```json
+{
+  "dailyPrice": 110,
+  "weeklyPrice": 650,
+  "monthlyPrice": 2100,
+  "isActive": true,
+  "description": "Revised Prime Sedan Mumbai Plan"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `dailyPrice` | `Number` | No | Updated 24-hour rate. |
+| `weeklyPrice` | `Number` | No | Updated 7-day rate. |
+| `monthlyPrice` | `Number` | No | Updated 30-day rate. |
+| `isActive` | `Boolean` | No | Enable or pause plan availability. |
+| `description` | `String` | No | Plan description. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver subscription plan updated successfully.",
+  "data": {
+    "id": "plan-sub-991201",
+    "dailyPrice": 110,
+    "weeklyPrice": 650,
+    "monthlyPrice": 2100,
+    "isActive": true,
+    "updatedAt": "2026-09-21T13:35:00.000Z"
+  }
+}
+```
+
+---
+
+### 7. Delete Driver Subscription Plan
+
+Soft-deletes a plan so existing active subscribers remain unaffected while preventing new signups.
+
+- **Method**: `DELETE`
+- **Path**: `/v1/merchant/driver-subscriptions/plans/:id`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | **Yes** | Plan ID. |
+
+#### Business Logic
+- Sets `isDeleted = true` and `isActive = false` to preserve data integrity for existing driver purchases.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver subscription plan deleted successfully."
+}
+```
+
+---
+
+### 8. Get Driver Subscription Purchases
+
+Retrieves the transaction history of all driver membership purchases with status tracking.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/driver-subscriptions/purchases`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | `1+` | Page number. |
+| `limit` | `Integer` | No | `10` | `1 - 100` | Purchases per page. |
+| `status` | `String` | No | `ALL` | `ALL`, `ACTIVE`, `EXPIRED`, `CANCELLED` | Membership status filter. |
+| `search` | `String` | No | `""` | Text | Matches driver name, phone, or invoice number. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver subscription purchases fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "id": "pur-9921001",
+        "invoiceNumber": "RS-SUB-MUM-10023",
+        "driverId": "drv-9821-4431-89ab",
+        "driverName": "Rajesh Kumar",
+        "driverPhone": "+919123456789",
+        "planType": "MONTHLY",
+        "amount": 1999,
+        "gstAmount": 359.82,
+        "totalPaid": 2358.82,
+        "status": "ACTIVE",
+        "startDate": "2026-09-01T00:00:00.000Z",
+        "expiryDate": "2026-10-01T00:00:00.000Z",
+        "createdAt": "2026-09-01T09:15:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 9. Download Subscription Purchase Invoice PDF
+
+Generates and downloads a branded PDF tax invoice for a driver subscription purchase.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/driver-subscriptions/purchases/:id/pdf`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | **Yes** | Purchase transaction ID. |
+
+#### Business Logic
+- Queries purchase transaction, merchant company details, and driver profile.
+- Compiles a formatted PDF tax invoice using `pdfmake` with merchant tax ID, driver GST details, itemized breakdown (plan amount + GST), and invoice numbering.
+- Streams response with `Content-Type: application/pdf` and `Content-Disposition: attachment; filename="invoice-<INVOICE_NO>.pdf"`.

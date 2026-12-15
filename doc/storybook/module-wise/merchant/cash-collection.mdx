@@ -1,0 +1,371 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Cash Collection" />
+
+# Merchant Cash Collection & Driver Floating Cash Management
+
+The **Cash Collection Module** manages physical currency floating in the fleet. When passengers pay for rides in cash, the cash remains in the driver's hand as a liability owed to the merchant fleet owner. This module tracks driver cash-in-hand thresholds, enforces automatic dispatch blocking when cash limits are breached, sends automated collection reminders, and logs verified cash remittances.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/cash-collection` are guarded by enterprise security middlewares:
+- `authMiddleware`: Validates merchant JWT bearer authorization credentials.
+- `requireActiveAccount()`: Verifies account is active.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts access to fleet managers and cashiers.
+- `resolveMerchantContext({ requireContext: true })`: Enforces tenant boundary isolation (`req.merchantId`).
+- `requireMerchantWebAccess()`: Verifies tenant plan includes Web Portal access.
+- `requireMerchantOperation('CASH_COLLECTION', 'read' | 'write')`:
+  - `CASH_COLLECTION:read`: Required for viewing KPIs, driver cash status, and receipt histories.
+  - `CASH_COLLECTION:write`: Required for logging cash receipts and sending reminders.
+
+---
+
+## Driver Cash Liability & Status Thresholds
+
+Cash collected from passengers on `CASH` trips is tracked against the following standard thresholds:
+- **`OK` (Pending `< ₹1,000`)**: Normal operational state. Driver receives new booking dispatches freely.
+- **`WARNING` (`₹1,000` to `₹1,499`)**: High floating cash warning. Driver alerted to remit cash at next shift end.
+- **`BLOCKED` (`>= ₹1,500`)**: Overdue cash limit breached. The dispatch engine blocks new ride dispatches until outstanding cash is submitted.
+
+---
+
+## 1. Get Cash Collection Overview KPIs
+
+`GET /v1/merchant/cash-collection/overview`
+
+Aggregates total fleet cash in transit, verified submitted funds, and overdue driver balances.
+
+### Query Parameters
+
+This endpoint requires no query parameters.
+
+### Business Logic
+
+1. **Total Collected**: Sum of all verified collection receipts recorded under this tenant.
+2. **Submitted**: Total cash deposited into merchant bank accounts (`BANK_DEPOSIT` or `ONLINE_TRANSFER`).
+3. **Pending**: Cumulative floating cash liability held by all owned drivers across completed cash rides minus submitted remittances: `max(fare - submitted, 0)`.
+4. **Overdue**: Total floating cash held by drivers who have exceeded the `₹1,500` threshold.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Cash collection KPIs fetched successfully",
+  "data": {
+    "totalCollected": 125400.00,
+    "submitted": 98500.00,
+    "pending": 26900.00,
+    "overdue": 8400.00
+  }
+}
+```
+
+---
+
+## 2. Get Drivers Cash Status Ledger
+
+`GET /v1/merchant/cash-collection/drivers/status`
+
+Retrieves a paginated ledger of merchant-owned fleet drivers, showing individual cash balances, remittance status, and blocking indicators.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Records per page. |
+| `search` | `string` | Optional | None | Free text string | Filter by driver name, driver ID, phone, or email. |
+| `status` | `string` | Optional | `ALL` | `ALL`, `OK`, `WARNING`, `BLOCKED` | Filter by cash risk status. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Drivers cash status fetched successfully",
+  "data": {
+    "summary": {
+      "totalRecords": 45,
+      "totalCashCollected": 210000.00,
+      "totalSubmitted": 183100.00,
+      "totalPending": 26900.00
+    },
+    "items": [
+      {
+        "driverId": "drv_883192",
+        "driverCode": "drv_883192",
+        "driverName": "James Wilson",
+        "phoneNumber": "+919876543210",
+        "cashCollected": 12500.00,
+        "submitted": 10000.00,
+        "pending": 2500.00,
+        "status": "BLOCKED",
+        "lastCollectionDate": "2026-02-25T14:30:00.000Z"
+      },
+      {
+        "driverId": "drv_994123",
+        "driverCode": "drv_994123",
+        "driverName": "Sarah Chen",
+        "phoneNumber": "+919811002233",
+        "cashCollected": 8200.00,
+        "submitted": 7000.00,
+        "pending": 1200.00,
+        "status": "WARNING",
+        "lastCollectionDate": "2026-02-27T10:00:00.000Z"
+      },
+      {
+        "driverId": "drv_441920",
+        "driverCode": "drv_441920",
+        "driverName": "Rajesh Kumar",
+        "phoneNumber": "+919899887766",
+        "cashCollected": 4500.00,
+        "submitted": 4000.00,
+        "pending": 500.00,
+        "status": "OK",
+        "lastCollectionDate": "2026-02-28T09:15:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 45,
+      "totalPages": 5
+    }
+  }
+}
+```
+
+---
+
+## 3. Get Eligible Drivers Dropdown
+
+`GET /v1/merchant/cash-collection/drivers/dropdown`
+
+Quick-lookup autocomplete endpoint used by cashiers to select a driver with an outstanding cash liability when recording a deposit.
+
+### Query Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `search` | `string` | Optional | Search driver name, phone number, or driver ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Eligible drivers dropdown fetched successfully",
+  "data": [
+    {
+      "driverId": "drv_883192",
+      "driverCode": "drv_883192",
+      "fullName": "James Wilson",
+      "pendingAmount": 2500.00,
+      "roleName": "Merchant Driver",
+      "displayText": "James Wilson - drv_883192 (Pending: ₹2500)"
+    },
+    {
+      "driverId": "drv_994123",
+      "driverCode": "drv_994123",
+      "fullName": "Sarah Chen",
+      "pendingAmount": 1200.00,
+      "roleName": "Merchant Driver",
+      "displayText": "Sarah Chen - drv_994123 (Pending: ₹1200)"
+    }
+  ]
+}
+```
+
+---
+
+## 4. Record Manual Cash Collection
+
+`POST /v1/merchant/cash-collection/record`
+
+Records physical or digital cash remittance submitted by a driver, reduces their pending liability, and generates a sequential receipt code.
+
+### Multi-Variant Breakdown (Rule 10 Mandate)
+
+---
+
+### Variant A: Physical `CASH` Handover
+
+Driver submits physical currency notes at the dispatch desk counter.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `driverId` | `string` | **Required** | Must be a valid owned driver ID | Driver submitting funds. |
+| `amount` | `number` | **Required** | Number > `0` | Remittance amount in INR. |
+| `paymentMode` | `string` | **Required** | Must be `"CASH"` | Physical currency handover. |
+| `collectionDate` | `string` | Optional | ISO date, default today | Date of physical collection. |
+| `notes` | `string` | Optional | String | Cashier notes or shift details. |
+
+#### Request Body Preview
+
+```json
+{
+  "driverId": "drv_883192",
+  "amount": 2500.00,
+  "paymentMode": "CASH",
+  "collectionDate": "2026-03-01T12:00:00.000Z",
+  "notes": "Physical cash handed over at Central Dispatch Desk 2"
+}
+```
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Cash collection recorded successfully",
+  "data": {
+    "id": "col_881920",
+    "merchantId": "mer_491823",
+    "driverId": "drv_883192",
+    "amount": 2500.00,
+    "receiptNumber": "RC-20260301-000014",
+    "paymentMode": "CASH",
+    "status": "VERIFIED",
+    "collectionDate": "2026-03-01T12:00:00.000Z",
+    "notes": "Physical cash handed over at Central Dispatch Desk 2",
+    "createdAt": "2026-03-01T12:00:05.000Z"
+  }
+}
+```
+
+---
+
+### Variant B: Digital `UPI` / Bank Remittance
+
+Driver transfers collected fare amounts directly to the merchant's corporate UPI ID or bank account.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `driverId` | `string` | **Required** | Valid owned driver ID | Driver transferring funds. |
+| `amount` | `number` | **Required** | Number > `0` | Transferred amount in INR. |
+| `paymentMode` | `string` | **Required** | Must be `"UPI"` or `"ONLINE_TRANSFER"` | Digital remittance. |
+| `collectionDate` | `string` | Optional | ISO date | Timestamp of bank/UPI transfer. |
+| `notes` | `string` | Optional | String | Bank transaction / UPI reference code. |
+
+#### Request Body Preview
+
+```json
+{
+  "driverId": "drv_994123",
+  "amount": 1200.00,
+  "paymentMode": "UPI",
+  "collectionDate": "2026-03-01T12:30:00.000Z",
+  "notes": "UPI Ref: 98129381283 - HDFC Corporate Account"
+}
+```
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Cash collection recorded successfully",
+  "data": {
+    "id": "col_991824",
+    "merchantId": "mer_491823",
+    "driverId": "drv_994123",
+    "amount": 1200.00,
+    "receiptNumber": "RC-20260301-000015",
+    "paymentMode": "UPI",
+    "status": "VERIFIED",
+    "collectionDate": "2026-03-01T12:30:00.000Z",
+    "notes": "UPI Ref: 98129381283 - HDFC Corporate Account",
+    "createdAt": "2026-03-01T12:30:05.000Z"
+  }
+}
+```
+
+---
+
+## 5. Send Cash Collection Reminder
+
+`POST /v1/merchant/cash-collection/remind/:driverId`
+
+Dispatches an urgent push notification and SMS alert to a driver who is approaching or has exceeded their cash holding limit.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `driverId` | `string` | **Required** | Driver identifier. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Reminder sent successfully",
+  "data": {
+    "driverId": "drv_883192",
+    "driverName": "James Wilson",
+    "pendingAmount": 2500.00,
+    "reminderSentAt": "2026-03-01T12:35:00.000Z",
+    "deliveryMode": "PUSH_AND_SMS"
+  }
+}
+```
+
+---
+
+## 6. Get Collections Ledger History
+
+`GET /v1/merchant/cash-collection/get-all`
+
+Retrieves a paginated historical statement of all recorded cash receipts.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Number of items per page. |
+| `search` | `string` | Optional | None | Free text string | Matches `receiptNumber`, driver name, or notes. |
+| `paymentMode` | `string` | Optional | `ALL` | `ALL`, `CASH`, `BANK_DEPOSIT`, `ONLINE_TRANSFER`, `UPI` | Filter by payment mode. |
+| `status` | `string` | Optional | `ALL` | `ALL`, `VERIFIED`, `PENDING` | Filter collection status. |
+| `fromDate` | `string` | Optional | None | `YYYY-MM-DD` | Start date filter. |
+| `toDate` | `string` | Optional | None | `YYYY-MM-DD` | End date filter. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Collections list fetched successfully",
+  "data": {
+    "collections": [
+      {
+        "id": "col_881920",
+        "receiptNumber": "RC-20260301-000014",
+        "driver": {
+          "driverId": "drv_883192",
+          "name": "James Wilson"
+        },
+        "amount": 2500.00,
+        "paymentMode": "CASH",
+        "status": "VERIFIED",
+        "collectionDate": "2026-03-01T12:00:00.000Z",
+        "collectedBy": "Admin Cashier",
+        "notes": "Physical cash handed over at Central Dispatch Desk 2"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 140,
+      "totalPages": 14
+    }
+  }
+}
+```

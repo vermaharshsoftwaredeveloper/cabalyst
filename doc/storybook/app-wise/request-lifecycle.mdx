@@ -1,0 +1,54 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Merchant Management/App Wise/Request Lifecycle" />
+
+# Request Lifecycle
+
+This page shows how a request is expected to flow once merchant context is part of the system.
+
+## 1. Request enters the API
+
+- The request reaches the shared backend.
+- Auth middleware loads the user and session data.
+- If the user belongs to a merchant, `merchantId` is attached.
+
+## 2. Merchant context is resolved
+
+The merchant middleware checks:
+
+- the authenticated user
+- the `merchantId` on the user
+- optional headers like `x-merchant-id` or `x-merchant-code`
+- whether the merchant is active
+
+If the merchant is inactive or blocked, the request is rejected.
+
+## 3. Feature access is checked
+
+For merchant-aware features:
+
+- the middleware reads enabled feature keys
+- the route decides whether the feature is allowed
+- blocked features return `403`
+
+## 4. Business logic runs
+
+After context resolution:
+
+- queries must stay inside the merchant boundary
+- create flows should set `merchantId`
+- list flows should filter by `merchantId`
+- updates and deletes should verify tenant ownership
+
+## 5. Realtime and worker layers
+
+The same merchant context must also be respected by:
+
+- socket room membership
+- booking request worker
+- driver location updates
+- live tracking events
+
+## Current implementation note
+
+The merchant request lifecycle is partially wired already, but booking and driver modules still need merchant-scoped enforcement.

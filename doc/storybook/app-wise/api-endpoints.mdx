@@ -1,0 +1,95 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Merchant Management/App Wise/API Endpoints" />
+
+# API Endpoints
+
+## Create merchant
+
+```text
+POST /api/v1/manageMerchants/create
+```
+
+Purpose:
+
+- create a merchant tenant
+- optionally create the merchant owner user
+- attach initial feature access
+
+## Update merchant
+
+```text
+PUT /api/v1/manageMerchants/update
+```
+
+Purpose:
+
+- change merchant metadata
+- update status or branding fields
+
+## Merchant details
+
+```text
+GET /api/v1/manageMerchants/details?merchantId=...
+```
+
+Purpose:
+
+- fetch merchant profile
+- include feature access and merchant users
+
+## Merchant list
+
+```text
+GET /api/v1/manageMerchants/get-all
+```
+
+Purpose:
+
+- list merchants
+- apply search, status, and feature filters
+
+## Block merchant
+
+```text
+PATCH /api/v1/manageMerchants/block
+```
+
+Purpose:
+
+- mark merchant as blocked
+- prevent access in auth and runtime checks
+
+## Unblock merchant
+
+```text
+PATCH /api/v1/manageMerchants/unblock
+```
+
+Purpose:
+
+- restore merchant access
+- keep existing features intact
+
+## Update feature access
+
+```text
+PATCH /api/v1/manageMerchants/features
+```
+
+Purpose:
+
+- turn merchant features on or off
+- keep tenant capabilities platform-controlled
+
+## Delete merchant
+
+```text
+DELETE /api/v1/manageMerchants/delete
+```
+
+Purpose:
+
+- soft delete the merchant record
+- retain auditability
+

@@ -1,0 +1,411 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Auth" />
+
+# Merchant Authentication & Profile Management
+
+The **Merchant Authentication Module** governs session management, administrative identity verification, profile configuration, and credential recovery for tenant owners, master administrators, and operational staff.
+
+---
+
+## Architectural Gates & Security Middleware
+
+Endpoints in this module are governed by strict security boundaries:
+- `authMiddleware`: Validates JWT bearer tokens, checks token revocation, and populates `req.user`.
+- `requireActiveAccount()`: Verifies that the employee and tenant accounts are in good standing and not suspended.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN'])`: Protects critical organizational profile updates.
+- `requireMerchantWebAccess()`: Verifies tenant SaaS plan includes Web Dashboard entitlements.
+
+---
+
+## 1. Authentication Lifecycle APIs
+
+### 1.1 Merchant Email Login
+
+`POST /v1/merchant/auth/signin-email`
+
+Authenticates a merchant owner, administrator, or staff member using email and password, issuing a multi-tenant scoped JWT session token.
+
+#### Query / Path Parameters
+
+This endpoint requires no parameters.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email format, trimmed | Registered merchant staff email address. |
+| `password` | `string` | **Required** | Plaintext string | User account password. |
+| `merchantId` | `string` | Optional | Valid Merchant UUID | Explicit tenant ID (optional if bound to single tenant). |
+| `merchantCode` | `string` | Optional | String | Tenant slug/code (alternative to merchantId). |
+| `deviceType` | `string` | Optional | E.g. `"WEB"`, `"DESKTOP"` | Client client identifier for audit logging. |
+
+#### Request Body Preview
+
+```json
+{
+  "email": "owner@metrofleet.com",
+  "password": "Password@123",
+  "merchantId": "mer_491823aabbcc"
+}
+```
+
+#### Business Logic
+- Queries `User` where `email` matches and `isDeleted: false`.
+- Validates that user holds a valid merchant role (`MERCHANT_OWNER`, `MERCHANT_ADMIN`, or `MERCHANT_STAFF`).
+- Verifies password against stored bcrypt hash. Returns `403 Forbidden` with `"Invalid merchant credentials."` if mismatched.
+- Resolves tenant context: ensures account belongs to the requested `merchantId` or `merchantCode`. Returns `403 Forbidden` if tenant mismatch occurs.
+- Checks `isActiveAccount`: ensures neither tenant nor employee profile is suspended or inactive.
+- Issues new `UserSession` record and signs JWT token containing `uid`, `merchantId`, and `userRole`.
+- Broadcasts socket session event `notifySessionsReplaced` if concurrent session limits are enforced.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant signed in successfully.",
+  "data": {
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6InVzcl9vd25lcl85OTE4MjNhYWJiY2MiLCJyb2xlIjoiTUVSQ0hBTlRfT1dORVIiLCJtZXJjaGFudElkIjoibWVyXzQ5MTgyM2FhYmJjYyIsInNlc3Npb25JZCI6InNlc3NfODgxOTIzIn0.sampleSignatureString",
+    "merchant": {
+      "user": {
+        "uid": "usr_owner_991823aabbcc",
+        "displayId": "MER-100001",
+        "fullName": "Amit Singhal",
+        "email": "owner@metrofleet.com",
+        "phoneNo": "9811998877",
+        "userRole": "MERCHANT_OWNER",
+        "status": "ACTIVE"
+      },
+      "tenant": {
+        "merchantId": "mer_491823aabbcc",
+        "name": "Metro Fleet Mobility",
+        "legalName": "Metro Fleet Mobility Pvt Ltd",
+        "contactName": "Amit Singhal",
+        "email": "owner@metrofleet.com",
+        "phoneNo": "9811998877",
+        "logoUrl": "https://storage.googleapis.com/gcc-bucket/logos/metrofleet.png",
+        "status": "ACTIVE"
+      }
+    }
+  }
+}
+```
+
+---
+
+### 1.2 Sign Out
+
+`POST /v1/merchant/auth/signout`
+
+Terminates the active session and invalidates the JWT bearer authorization token.
+
+#### Headers
+
+`Authorization: Bearer <MERCHANT_JWT_TOKEN>`
+
+#### Query Parameters / Request Body
+
+This endpoint takes no query parameters and an empty request body `{}`.
+
+#### Business Logic
+- Extracts bearer token from `Authorization` header. Returns `401 Unauthorized` if header is absent.
+- Resolves active session from token claims and calls `signOutAppSession()`.
+- Blacklists token in token cache via `expireAppToken()`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant signed out successfully.",
+  "data": null
+}
+```
+
+---
+
+## 2. Profile Management APIs
+
+### 2.1 Get Current Merchant Profile (`/me`)
+
+`GET /v1/merchant/auth/me`
+
+Retrieves the authenticated user's employee profile, tenant organizational metadata, active plan, and granular operational feature accesses.
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Authenticates caller through `authMiddleware`.
+- Enforces active account checks and tenant context resolution.
+- Resolves tenant feature accesses, custom permission groups, and active subscription details.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant profile fetched successfully.",
+  "data": {
+    "merchant": {
+      "user": {
+        "uid": "usr_owner_991823aabbcc",
+        "displayId": "MER-100001",
+        "fullName": "Amit Singhal",
+        "email": "owner@metrofleet.com",
+        "phoneNo": "9811998877",
+        "userRole": "MERCHANT_OWNER",
+        "status": "ACTIVE"
+      },
+      "tenant": {
+        "merchantId": "mer_491823aabbcc",
+        "name": "Metro Fleet Mobility",
+        "legalName": "Metro Fleet Mobility Pvt Ltd",
+        "contactName": "Amit Singhal",
+        "email": "owner@metrofleet.com",
+        "phoneNo": "9811998877",
+        "logoUrl": "https://storage.googleapis.com/gcc-bucket/logos/metrofleet.png",
+        "status": "ACTIVE",
+        "features": [
+          "DASHBOARD",
+          "MANAGE_TRIPS",
+          "DRIVER_MANAGEMENT",
+          "PRICING_RULES",
+          "PAYMENTS",
+          "GEO_FENCE",
+          "RBAC",
+          "CMS"
+        ]
+      }
+    }
+  }
+}
+```
+
+---
+
+### 2.2 Update Merchant Profile (`/me`)
+
+`PATCH /v1/merchant/auth/me`
+
+Modifies organizational information including business name, legal entity name, primary contact person, email, phone, or brand logo.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `name` | `string` | Optional | Non-empty string | Merchant operating brand name. |
+| `legalName` | `string` | Optional | Non-empty string or `null` | Registered corporate entity name. |
+| `contactName` | `string` | Optional | Non-empty string or `null` | Primary executive contact person. |
+| `email` | `string` | Optional | Valid email format | Primary billing / operational contact email. |
+| `phoneNo` | `string` | Optional | Valid 10-digit mobile number | Primary organizational phone number. |
+| `logoUrl` | `string` | Optional | Valid HTTPS URL string | Brand logo asset URL. |
+
+#### Request Body Preview
+
+```json
+{
+  "name": "Metro Fleet Mobility",
+  "legalName": "Metro Fleet Mobility Technologies Pvt Ltd",
+  "contactName": "Amit Singhal",
+  "email": "contact@metrofleet.com",
+  "phoneNo": "9811998877",
+  "logoUrl": "https://storage.googleapis.com/gcc-bucket/logos/metrofleet_2026.png"
+}
+```
+
+#### Business Logic
+- Restricts operation to `MERCHANT_OWNER` or `MERCHANT_ADMIN`.
+- Validates 10-digit phone format if provided.
+- If `email` or `phoneNo` are modified, checks uniqueness across all merchant organizations. Returns `409 Conflict` if already registered to another tenant.
+- Updates `Merchant` record in Prisma.
+- Writes an immutable audit entry (`UPDATE_MERCHANT_PROFILE`) recording previous and new settings.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant profile updated successfully.",
+  "data": {
+    "merchant": {
+      "tenant": {
+        "merchantId": "mer_491823aabbcc",
+        "name": "Metro Fleet Mobility",
+        "legalName": "Metro Fleet Mobility Technologies Pvt Ltd",
+        "contactName": "Amit Singhal",
+        "email": "contact@metrofleet.com",
+        "phoneNo": "9811998877",
+        "logoUrl": "https://storage.googleapis.com/gcc-bucket/logos/metrofleet_2026.png",
+        "status": "ACTIVE"
+      }
+    }
+  }
+}
+```
+
+---
+
+## 3. Password Management & Recovery APIs
+
+### 3.1 Change Password
+
+`POST /v1/merchant/auth/change-password`
+
+Allows an authenticated staff member or owner to change their personal account password.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `currentPassword` | `string` | **Required** | Min 1 character | Existing account password for verification. |
+| `newPassword` | `string` | **Required** | Min 6 characters | New password. Cannot match `currentPassword`. |
+
+#### Request Body Preview
+
+```json
+{
+  "currentPassword": "Password@123",
+  "newPassword": "NewSecurePassword@2026"
+}
+```
+
+#### Business Logic
+- Verifies `currentPassword` against stored bcrypt hash. Returns `400 Bad Request` (`"Invalid current password."`) if mismatched.
+- Verifies `newPassword !== currentPassword`.
+- Hashes new password with 10 rounds of bcrypt and updates `User.password`.
+- Writes an audit log entry (`CHANGE_PASSWORD`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Password changed successfully.",
+  "data": null
+}
+```
+
+---
+
+### 3.2 Forgot Password (Request OTP)
+
+`POST /v1/merchant/auth/forgot-password`
+
+Initiates the password recovery workflow by dispatching a 6-digit OTP code to the merchant user's registered email address.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email format | Registered merchant email address. |
+
+#### Request Body Preview
+
+```json
+{
+  "email": "owner@metrofleet.com"
+}
+```
+
+#### Business Logic
+- Checks that `email` exists and is assigned a merchant role (`MERCHANT_OWNER`, `MERCHANT_ADMIN`, or `MERCHANT_STAFF`). Returns `400 Bad Request` if unknown.
+- Confirms user account is active.
+- Generates a cryptographically secure 6-digit OTP and stores it in Redis with a 10-minute TTL.
+- Dispatches OTP email asynchronously using `sendOtpEmail()`.
+- Returns an opaque temporary `sessionToken`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "OTP sent successfully to your registered email.",
+  "data": {
+    "sessionToken": "tmp_sess_991823aabbcc"
+  }
+}
+```
+
+---
+
+### 3.3 Verify Password Reset OTP
+
+`POST /v1/merchant/auth/verify-otp`
+
+Validates the 6-digit verification code entered by the user.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `sessionToken` | `string` | **Required** | Token returned by `/forgot-password` | Opaque recovery session token. |
+| `otp` | `string` | **Required** | Exactly 6 numeric digits | OTP code received via email. |
+
+#### Request Body Preview
+
+```json
+{
+  "sessionToken": "tmp_sess_991823aabbcc",
+  "otp": "491823"
+}
+```
+
+#### Business Logic
+- Validates OTP against Redis entry matching `sessionToken`.
+- If valid, consumes the OTP and returns a signed `resetToken` valid for 15 minutes.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "OTP verified successfully.",
+  "data": {
+    "token": "rst_token_881923aabbcc"
+  }
+}
+```
+
+---
+
+### 3.4 Reset Password
+
+`POST /v1/merchant/auth/reset-password`
+
+Finalizes password recovery by committing the new password using the validated reset token.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `token` | `string` | **Required** | Valid `resetToken` from `/verify-otp` | Authorization token for password reset. |
+| `newPassword` | `string` | **Required** | Min 6 characters | New plaintext password. |
+
+#### Request Body Preview
+
+```json
+{
+  "token": "rst_token_881923aabbcc",
+  "newPassword": "BrandNewPassword@2026"
+}
+```
+
+#### Business Logic
+- Decodes and verifies `resetToken`.
+- Hashes `newPassword` using bcrypt and updates `User.password`.
+- Deletes active sessions to force re-login with the new credentials.
+- Writes an audit log entry (`RESET_PASSWORD`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Password reset successfully.",
+  "data": null
+}
+```

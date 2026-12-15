@@ -1,0 +1,1945 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Unified Booking" />
+
+# Unified Passenger Booking & Ride Fulfillment Engine
+
+The **Unified Booking Module** provides the single, centralized booking and dispatching gateway for all passenger transportation and courier delivery services across the platform. It implements live cab discovery, real-time driver proximity tracking, algorithmic fare estimation from merchant pricing rules, multi-service trip creation (**Local, Rental, Outstation, Airport, and Parcel**), advance payment escrow enforcement, live GPS driver tracking, ride pausing, and cancellation lifecycles.
+
+---
+
+## Architectural Gates & Unified Route Architecture
+
+All booking endpoints are mounted strictly under `/v1/booking`:
+- **Strict Single-Door Booking Policy:** All passenger booking, ride searching, fare quotes, tracking, and cancellation actions are strictly consolidated under `/v1/booking`.
+- **Public Location Discovery:** Cab availability, driver proximity search, rental packages, and promo validation endpoints operate with tenant header resolution without requiring upfront user login.
+- **Authenticated Dispatch Operations:** Trip creation, live tracking, cancellation, and ride pause/resume are protected by `firebaseAuthMiddleware`, `resolveMerchantContext({ requireContext: true })`, and `requireMerchantAppAccess()`.
+- **Multi-Tenant Scoping:** All operations, pricing resolution, and driver fleet matching are isolated strictly within the caller tenant boundary (`merchantId`).
+
+---
+
+## 1. Discovery, Cab Proximity & Setup APIs
+
+### 1.1 Available Services Discovery
+
+`POST /v1/booking/available-cabs`
+
+Performs geospatial reverse geocoding on passenger coordinates to detect city/state boundaries and returns active transportation services permitted in that region.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "latitude": 28.5355,
+  "longitude": 77.3910
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `latitude` | `number` | **Required** | Passenger current GPS latitude coordinate. |
+| `longitude` | `number` | **Required** | Passenger current GPS longitude coordinate. |
+
+#### Business Logic
+- Reverse-geocodes coordinates to identify city and state administrative areas.
+- Queries active merchant service configurations.
+- Returns list of available booking modes: `LOCAL_RIDE`, `RENTAL`, `OUTSTATION`, `AIRPORT`, and `PARCEL`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Available booking services fetched for location: Noida, Uttar Pradesh",
+  "data": {
+    "pickupCity": "Noida",
+    "pickupState": "Uttar Pradesh",
+    "searchRadiusKm": 50,
+    "availableServices": [
+      "LOCAL_RIDE",
+      "RENTAL",
+      "OUTSTATION",
+      "AIRPORT",
+      "PARCEL"
+    ]
+  }
+}
+```
+
+---
+
+### 1.2 Nearby Drivers Proximity Radar
+
+`POST /v1/booking/nearby-drivers`
+
+Retrieves active, approved, and available driver locations within a radial proximity zone (default: 1 km, expandable) for rendering live car icons on the passenger home map.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "latitude": 28.5355,
+  "longitude": 77.3910,
+  "searchRadiusKm": 2
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `latitude` | `number` | **Required** | None | Valid latitude | Passenger search center latitude. |
+| `longitude` | `number` | **Required** | None | Valid longitude | Passenger search center longitude. |
+| `searchRadiusKm` | `number` | Optional | `1` | Min: `0.5`, Max: `10` | Radial distance in kilometers. |
+
+#### Business Logic
+- Queries `DriverProfile` where `availibility = true`, `status = 'APPROVED'`, and GPS coordinates are active.
+- Scopes lookup strictly to the active `merchantId`.
+- Filters drivers using Haversine distance formula against the specified radius.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Nearby online drivers fetched successfully",
+  "data": [
+    {
+      "driverId": "drv_881920aabb",
+      "latitude": 28.5380,
+      "longitude": 77.3945,
+      "distanceKm": 0.42,
+      "superType": "CAR",
+      "categoryName": "Sedan Prime",
+      "vehicleCategoryId": "cat_sedan_01"
+    },
+    {
+      "driverId": "drv_881920bbcc",
+      "latitude": 28.5320,
+      "longitude": 77.3880,
+      "distanceKm": 0.58,
+      "superType": "CAR",
+      "categoryName": "Mini Economy",
+      "vehicleCategoryId": "cat_mini_01"
+    }
+  ]
+}
+```
+
+---
+
+### 1.3 Rental Packages Lookup
+
+`GET /v1/booking/rental-packages`
+
+Fetches active merchant-defined hourly/kilometer packages for rental bookings (e.g. 2 hr / 20 km, 4 hr / 40 km, 8 hr / 80 km).
+
+#### Query Parameters
+
+This endpoint requires no mandatory query parameters. Optional filter: `status: ACTIVE | ALL`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Rental packages fetched successfully",
+  "data": [
+    {
+      "id": "pkg_rental_2h20k",
+      "packageHours": 2,
+      "packageKms": 20,
+      "name": "2 Hours / 20 Kms",
+      "description": "Short errand & shopping package",
+      "status": "ACTIVE"
+    },
+    {
+      "id": "pkg_rental_4h40k",
+      "packageHours": 4,
+      "packageKms": 40,
+      "name": "4 Hours / 40 Kms",
+      "description": "Half day business package",
+      "status": "ACTIVE"
+    },
+    {
+      "id": "pkg_rental_8h80k",
+      "packageHours": 8,
+      "packageKms": 80,
+      "name": "8 Hours / 80 Kms",
+      "description": "Full day city tour package",
+      "status": "ACTIVE"
+    }
+  ]
+}
+```
+
+---
+
+### 1.4 Promo Code Validation
+
+`POST /v1/booking/validate-promo`
+
+Validates coupon applicability for an intended booking before checkout, computing the applicable discount amount.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "promoCode": "FESTIVE50",
+  "bookingType": "LOCAL_RIDE",
+  "fare": 320.00,
+  "vehicleCategoryId": "cat_sedan_01"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `promoCode` | `string` | **Required** | Promotional coupon code string. |
+| `bookingType` | `string` | **Required** | `LOCAL_RIDE`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`. |
+| `fare` | `number` | **Required** | Subtotal fare amount before discount. |
+| `vehicleCategoryId` | `string` | Optional | Specific vehicle category UUID. |
+
+#### Business Logic
+- Checks coupon expiry date, global usage limits, per-user usage limits, and minimum fare thresholds.
+- Evaluates coupon service type scoping and vehicle category exclusions.
+- Computes discount amount based on `PERCENTAGE` (with cap) or `FLAT` deduction.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code applied successfully",
+  "data": {
+    "promoCodeId": "prm_991820aabb",
+    "code": "FESTIVE50",
+    "discountType": "PERCENTAGE",
+    "discountValue": 20,
+    "maxDiscountAmount": 100,
+    "computedDiscount": 64.00,
+    "netFare": 256.00
+  }
+}
+```
+
+---
+
+## 2. Search Ride & Fare Estimates (All 5 Variants)
+
+`POST /v1/booking/search-ride`
+
+Calculates real-time algorithmic fare estimates, distance, travel duration, ETAs, and category-wise price cards for all vehicle categories active in the tenant fleet.
+
+---
+
+### Variant 2.1: Local Taxi Fare Search (`LOCAL_RIDE`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "LOCAL_RIDE",
+    "bookingMode": "BOOK_NOW",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, Uttar Pradesh"
+    },
+    "dropLocation": {
+      "latitude": 28.6304,
+      "longitude": 77.2177,
+      "address": "Connaught Place, Central Delhi"
+    }
+  },
+  "serviceDetails": {}
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Fare estimates and ETAs fetched successfully based on merchant pricing rules",
+  "data": {
+    "locationContext": {
+      "countryName": "India",
+      "currencySymbol": "₹",
+      "stateName": "Uttar Pradesh",
+      "cityName": "Noida"
+    },
+    "route": {
+      "distanceKm": 18.5,
+      "durationMins": 35,
+      "tripMode": "ONE_WAY"
+    },
+    "outstandingCancellationFee": 0,
+    "cancellationFeeNote": null,
+    "categories": [
+      {
+        "vehicleCategoryId": "cat_bike_01",
+        "categoryName": "Motorbike Express",
+        "icon": "https://cdn.rideswift.com/icons/bike.png",
+        "capacity": 1,
+        "superType": "BIKE",
+        "fare": 140.00,
+        "baseFare": 30.00,
+        "distanceFare": 90.00,
+        "timeFare": 20.00,
+        "advanceAmount": 0,
+        "isAdvanceRequired": false,
+        "estimatedEtaMinutes": 3
+      },
+      {
+        "vehicleCategoryId": "cat_sedan_01",
+        "categoryName": "Sedan Prime",
+        "icon": "https://cdn.rideswift.com/icons/sedan.png",
+        "capacity": 4,
+        "superType": "CAR",
+        "fare": 320.00,
+        "baseFare": 50.00,
+        "distanceFare": 220.00,
+        "timeFare": 50.00,
+        "advanceAmount": 0,
+        "isAdvanceRequired": false,
+        "estimatedEtaMinutes": 5
+      }
+    ]
+  }
+}
+```
+
+---
+
+### Variant 2.2: Hourly Rental Fare Search (`RENTAL`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "RENTAL",
+    "bookingMode": "BOOK_NOW",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, Uttar Pradesh"
+    }
+  },
+  "serviceDetails": {
+    "packageHours": 4,
+    "packageKms": 40,
+    "packageId": "pkg_rental_4h40k"
+  }
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Fare estimates and ETAs fetched successfully based on merchant pricing rules",
+  "data": {
+    "locationContext": {
+      "countryName": "India",
+      "currencySymbol": "₹",
+      "stateName": "Uttar Pradesh",
+      "cityName": "Noida"
+    },
+    "route": {
+      "distanceKm": 40,
+      "durationMins": 240,
+      "tripMode": "RENTAL"
+    },
+    "categories": [
+      {
+        "vehicleCategoryId": "cat_sedan_01",
+        "categoryName": "Sedan Prime",
+        "superType": "CAR",
+        "fare": 1200.00,
+        "advanceAmount": 300.00,
+        "isAdvanceRequired": true,
+        "advancePercentage": 25,
+        "extraKmRate": 14.00,
+        "extraHourRate": 150.00
+      }
+    ]
+  }
+}
+```
+
+---
+
+### Variant 2.3: Outstation Round-Trip Fare Search (`OUTSTATION`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "OUTSTATION",
+    "bookingMode": "SCHEDULE",
+    "isScheduled": true,
+    "scheduledAt": "2026-03-25T06:00:00.000Z",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, Uttar Pradesh"
+    },
+    "dropLocation": {
+      "latitude": 27.1767,
+      "longitude": 78.0081,
+      "address": "Taj Mahal East Gate, Agra, Uttar Pradesh"
+    }
+  },
+  "serviceDetails": {
+    "tripMode": "ROUND_TRIP",
+    "departureDate": "2026-03-25T06:00:00.000Z",
+    "returnDate": "2026-03-26T20:00:00.000Z",
+    "daysCount": 2
+  }
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Fare estimates and ETAs fetched successfully based on merchant pricing rules",
+  "data": {
+    "route": {
+      "distanceKm": 390.0,
+      "durationMins": 420,
+      "tripMode": "ROUND_TRIP"
+    },
+    "categories": [
+      {
+        "vehicleCategoryId": "cat_suv_01",
+        "categoryName": "SUV XL",
+        "superType": "CAR",
+        "fare": 5400.00,
+        "advanceAmount": 1350.00,
+        "isAdvanceRequired": true,
+        "driverAllowance": 600.00,
+        "nightCharge": 300.00
+      }
+    ]
+  }
+}
+```
+
+---
+
+### Variant 2.4: Airport Terminal Transfer Fare Search (`AIRPORT`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "AIRPORT",
+    "bookingMode": "BOOK_NOW",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, Uttar Pradesh"
+    },
+    "dropLocation": {
+      "latitude": 28.5562,
+      "longitude": 77.1000,
+      "address": "IGI Airport Terminal 3, New Delhi"
+    }
+  },
+  "serviceDetails": {
+    "tripType": "DROP_TO_AIRPORT",
+    "terminal": "T3",
+    "flightNumber": "AI-102"
+  }
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Fare estimates and ETAs fetched successfully based on merchant pricing rules",
+  "data": {
+    "route": {
+      "distanceKm": 38.4,
+      "durationMins": 55,
+      "tripMode": "AIRPORT"
+    },
+    "categories": [
+      {
+        "vehicleCategoryId": "cat_sedan_01",
+        "categoryName": "Sedan Prime",
+        "superType": "CAR",
+        "fare": 850.00,
+        "airportSurcharge": 120.00,
+        "advanceAmount": 250.00,
+        "isAdvanceRequired": true
+      }
+    ]
+  }
+}
+```
+
+---
+
+### Variant 2.5: Parcel Courier Delivery Fare Search (`PARCEL`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "PARCEL",
+    "bookingMode": "BOOK_NOW",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, Uttar Pradesh"
+    },
+    "dropLocation": {
+      "latitude": 28.5700,
+      "longitude": 77.3200,
+      "address": "Sector 18, Noida, Uttar Pradesh"
+    }
+  },
+  "serviceDetails": {
+    "parcelType": "DOCUMENTS",
+    "weightKg": 2.5
+  }
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Fare estimates and ETAs fetched successfully based on merchant pricing rules",
+  "data": {
+    "route": {
+      "distanceKm": 8.2,
+      "durationMins": 22,
+      "tripMode": "PARCEL"
+    },
+    "categories": [
+      {
+        "vehicleCategoryId": "cat_bike_01",
+        "categoryName": "Motorbike Express",
+        "superType": "BIKE",
+        "fare": 95.00,
+        "baseFare": 30.00,
+        "weightSurcharge": 25.00,
+        "advanceAmount": 0,
+        "isAdvanceRequired": false
+      }
+    ]
+  }
+}
+```
+
+---
+
+## 3. Create Booking APIs (All 5 Variants)
+
+`POST /v1/booking/create`
+
+Creates an immutable booking transaction, computes fare snapshots, enforces advance escrow payments (if configured for Outstation/Rental/Airport), and initiates driver dispatch radar.
+
+---
+
+### Variant 3.1: Local Taxi Trip Booking (`LOCAL_RIDE`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "LOCAL_RIDE",
+    "bookingMode": "BOOK_NOW",
+    "vehicleCategoryId": "cat_sedan_01",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, UP"
+    },
+    "dropLocation": {
+      "latitude": 28.6304,
+      "longitude": 77.2177,
+      "address": "Connaught Place, New Delhi"
+    },
+    "paymentMethod": "CASH",
+    "fare": 320.00,
+    "bookedFor": "SELF"
+  },
+  "serviceDetails": {}
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `common.bookingType` | `string` | **Required** | `LOCAL_RIDE` or `NORMAL`. |
+| `common.vehicleCategoryId` | `string` | **Required** | Selected vehicle category UUID. |
+| `common.pickupLocation` | `object` | **Required** | `{ latitude, longitude, address }`. |
+| `common.dropLocation` | `object` | **Required** | Destination coordinates. |
+| `common.paymentMethod` | `string` | **Required** | `CASH`, `ONLINE`, `WALLET`. |
+| `common.fare` | `number` | **Required** | Estimated fare from quote. |
+| `common.bookedFor` | `string` | Optional | `SELF` or `OTHER`. |
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Ride booking created successfully",
+  "data": {
+    "bookingId": "BK-100492",
+    "displayId": "BK-100492",
+    "bookingType": "NORMAL",
+    "status": "SEARCHING",
+    "rideOtp": "4921",
+    "pickupAddress": "Sector 62, Noida, UP",
+    "dropAddress": "Connaught Place, New Delhi",
+    "finalFare": 320.00,
+    "paymentMethod": "CASH",
+    "paymentStatus": "PENDING",
+    "createdAt": "2026-03-24T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+### Variant 3.2: Hourly Rental Trip Booking (`RENTAL`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "RENTAL",
+    "bookingMode": "BOOK_NOW",
+    "vehicleCategoryId": "cat_sedan_01",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, UP"
+    },
+    "paymentMethod": "ONLINE",
+    "fare": 1200.00,
+    "advanceAmount": 300.00,
+    "advancePaymentMethod": "ONLINE",
+    "advancePaymentStatus": "PAID"
+  },
+  "serviceDetails": {
+    "packageHours": 4,
+    "packageKms": 40,
+    "packageId": "pkg_rental_4h40k",
+    "instructions": "Visiting multiple client offices in South Delhi"
+  }
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `common.bookingType` | `string` | **Required** | Must be `RENTAL`. |
+| `serviceDetails.packageHours` | `number` | **Required** | Package allocated duration in hours. |
+| `serviceDetails.packageKms` | `number` | **Required** | Package allocated distance in kilometers. |
+| `common.advanceAmount` | `number` | Optional | Escrow deposit if required by merchant pricing rule. |
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Rental booking created successfully",
+  "data": {
+    "bookingId": "BK-100493",
+    "displayId": "BK-100493",
+    "bookingType": "RENTAL",
+    "status": "SEARCHING",
+    "rideOtp": "8341",
+    "fare": 1200.00,
+    "advanceAmount": 300.00,
+    "advancePaymentStatus": "PAID",
+    "packageHours": 4,
+    "packageKms": 40,
+    "pickupAddress": "Sector 62, Noida, UP"
+  }
+}
+```
+
+---
+
+### Variant 3.3: Outstation Round-Trip Booking (`OUTSTATION`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "OUTSTATION",
+    "bookingMode": "SCHEDULE",
+    "vehicleCategoryId": "cat_suv_01",
+    "isScheduled": true,
+    "scheduledAt": "2026-03-25T06:00:00.000Z",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, UP"
+    },
+    "dropLocation": {
+      "latitude": 27.1767,
+      "longitude": 78.0081,
+      "address": "Taj Mahal East Gate, Agra, UP"
+    },
+    "paymentMethod": "ONLINE",
+    "fare": 5400.00,
+    "advanceAmount": 1350.00,
+    "advancePaymentMethod": "ONLINE",
+    "advancePaymentStatus": "PAID"
+  },
+  "serviceDetails": {
+    "tripMode": "ROUND_TRIP",
+    "departureDate": "2026-03-25T06:00:00.000Z",
+    "returnDate": "2026-03-26T20:00:00.000Z",
+    "daysCount": 2,
+    "driverAllowance": 600.00
+  }
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `common.bookingType` | `string` | **Required** | Must be `OUTSTATION`. |
+| `serviceDetails.tripMode` | `string` | **Required** | `ONE_WAY` or `ROUND_TRIP`. |
+| `serviceDetails.departureDate` | `string` | **Required** | Departure datetime in ISO 8601. |
+| `serviceDetails.returnDate` | `string` | Conditional | Required if `tripMode === 'ROUND_TRIP'`. |
+| `serviceDetails.daysCount` | `number` | **Required** | Number of trip days. |
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Outstation booking created successfully",
+  "data": {
+    "bookingId": "BK-100494",
+    "displayId": "BK-100494",
+    "bookingType": "OUTSTATION",
+    "status": "SCHEDULED",
+    "otp": "9522",
+    "fare": 5400.00,
+    "advanceAmount": 1350.00,
+    "advancePaymentStatus": "PAID",
+    "tripMode": "ROUND_TRIP",
+    "departureDate": "2026-03-25T06:00:00.000Z",
+    "returnDate": "2026-03-26T20:00:00.000Z",
+    "pickupAddress": "Sector 62, Noida, UP",
+    "dropAddress": "Taj Mahal East Gate, Agra, UP"
+  }
+}
+```
+
+---
+
+### Variant 3.4: Airport Terminal Transfer Booking (`AIRPORT`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "AIRPORT",
+    "bookingMode": "BOOK_NOW",
+    "vehicleCategoryId": "cat_sedan_01",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, UP"
+    },
+    "dropLocation": {
+      "latitude": 28.5562,
+      "longitude": 77.1000,
+      "address": "IGI Airport Terminal 3, New Delhi"
+    },
+    "paymentMethod": "ONLINE",
+    "fare": 850.00,
+    "advanceAmount": 250.00,
+    "advancePaymentMethod": "ONLINE",
+    "advancePaymentStatus": "PAID"
+  },
+  "serviceDetails": {
+    "tripType": "DROP_TO_AIRPORT",
+    "terminal": "T3",
+    "flightNumber": "AI-102"
+  }
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `common.bookingType` | `string` | **Required** | Must be `AIRPORT`. |
+| `serviceDetails.tripType` | `string` | **Required** | `DROP_TO_AIRPORT` or `PICKUP_FROM_AIRPORT`. |
+| `serviceDetails.terminal` | `string` | Optional | E.g. `T1`, `T2`, `T3`. |
+| `serviceDetails.flightNumber` | `string` | Optional | Inbound/outbound airline flight code. |
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Airport transfer booking created successfully",
+  "data": {
+    "bookingId": "BK-100495",
+    "displayId": "BK-100495",
+    "bookingType": "AIRPORT",
+    "status": "SEARCHING",
+    "rideOtp": "7139",
+    "fare": 850.00,
+    "advanceAmount": 250.00,
+    "advancePaymentStatus": "PAID",
+    "tripType": "DROP_TO_AIRPORT",
+    "terminal": "T3",
+    "pickupAddress": "Sector 62, Noida, UP",
+    "dropAddress": "IGI Airport Terminal 3, New Delhi"
+  }
+}
+```
+
+---
+
+### Variant 3.5: Parcel Courier Delivery Booking (`PARCEL`)
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "PARCEL",
+    "bookingMode": "BOOK_NOW",
+    "vehicleCategoryId": "cat_bike_01",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, UP"
+    },
+    "dropLocation": {
+      "latitude": 28.5700,
+      "longitude": 77.3200,
+      "address": "Sector 18, Noida, UP"
+    },
+    "paymentMethod": "CASH",
+    "fare": 95.00
+  },
+  "serviceDetails": {
+    "senderName": "Aditi Rao",
+    "senderPhone": "+919876543210",
+    "receiverName": "Mohit Gupta",
+    "receiverPhone": "+919811445566",
+    "parcelType": "DOCUMENTS",
+    "weightKg": 2.5,
+    "instructions": "Leave at front desk reception"
+  }
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `common.bookingType` | `string` | **Required** | Must be `PARCEL`. |
+| `common.dropLocation` | `object` | **Required** | Delivery recipient location coordinates. |
+| `serviceDetails.senderName` | `string` | **Required** | Sender contact name. |
+| `serviceDetails.senderPhone` | `string` | **Required** | Sender phone number. |
+| `serviceDetails.receiverName` | `string` | **Required** | Recipient contact name. |
+| `serviceDetails.receiverPhone` | `string` | **Required** | Recipient phone number. |
+| `serviceDetails.parcelType` | `string` | Optional | E.g. `DOCUMENTS`, `FOOD`, `ELECTRONICS`, `CLOTHES`. |
+| `serviceDetails.weightKg` | `number` | Optional | Weight in kilograms. |
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Parcel delivery booking created successfully",
+  "data": {
+    "bookingId": "BK-100496",
+    "displayId": "BK-100496",
+    "bookingType": "PARCEL",
+    "status": "SEARCHING",
+    "rideOtp": "3194",
+    "fare": 95.00,
+    "senderName": "Aditi Rao",
+    "receiverName": "Mohit Gupta",
+    "receiverPhone": "+919811445566",
+    "pickupAddress": "Sector 62, Noida, UP",
+    "dropAddress": "Sector 18, Noida, UP"
+  }
+}
+```
+
+---
+
+## 4. Live Tracking, Ride Lifecycle & Cancellation APIs
+
+### 4.1 Get Active Ride (Live In-Progress Widget)
+
+`GET /v1/booking/active`
+
+Fetches the currently active or in-progress booking (`SEARCHING`, `WAITING`, `ACCEPTED`, `ARRIVED`, `IN_PROGRESS`, `SCHEDULED`, `SCHEDULED_CONFIRMED`) for the authenticated passenger. Specifically designed to power the persistent in-app floating banner / widget ("Ride in Progress", "Live", Driver Name, Vehicle Model, and Pickup → Drop location).
+
+#### Authentication & Scoping
+- **Auth:** Bearer User JWT (`Authorization: Bearer <USER_TOKEN>`)
+- **Tenant Scoping:** `x-merchant-id` header (optional, inferred from session if omitted)
+- **Role Permissions:** `PASSENGER`
+
+#### Query Parameters
+- None. Automatically resolves the active ride associated with the authenticated user profile.
+
+#### Business Logic & Rules
+1. Queries the most recent booking belonging to the passenger where `status` is one of `['SEARCHING', 'WAITING', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS', 'SCHEDULED', 'SCHEDULED_CONFIRMED']`.
+2. Eagerly resolves the assigned driver profile, including car details (`vehicleModel`, `plateNumber`), phone number, and current GPS coordinates.
+3. Automatically evaluates UI status rules via `bookingUiRulesFormatter`:
+   - `trackingEnabled`: `true` when ride is `ACCEPTED`, `ARRIVED`, or `IN_PROGRESS`.
+   - `showDriverDetails`: Driver identity is visible once assigned (or within 30 minutes of scheduled pickup).
+4. If no ride is active, responds with `404 Not Found` (`status: false, message: "No active booking found"`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Active booking fetched successfully",
+  "data": {
+    "showDriverDetails": true,
+    "trackingEnabled": true,
+    "canPauseRide": false,
+    "canResumeRide": false,
+    "canStartReturnTrip": false,
+    "isPaused": false,
+    "driverRevealAt": null,
+    "bookingId": "BK-100492",
+    "displayId": "SWIFT-8921",
+    "status": "IN_PROGRESS",
+    "bookingType": "NORMAL",
+    "rideOtp": "4921",
+    "pickupAddress": "123 Main St, Central City",
+    "pickupLat": 28.535517,
+    "pickupLng": 77.391029,
+    "dropAddress": "789 Business Park, Cyber City",
+    "dropLat": 28.580124,
+    "dropLng": 77.345612,
+    "paymentMethod": "CASH",
+    "paymentStatus": "PENDING",
+    "cashCollectionStatus": "PENDING",
+    "cashCollectedAt": null,
+    "cashCollectedBy": null,
+    "subtotal": 350.0,
+    "finalFare": 350.0,
+    "discount": 0.0,
+    "appliedRewardCoins": 0,
+    "rewardDiscountAmount": 0.0,
+    "tipAmount": 0.0,
+    "scheduledAt": null,
+    "bookedFor": "SELF",
+    "bookedForName": null,
+    "bookedForPhone": null,
+    "driver": {
+      "driverId": "drv_987654",
+      "displayName": "James Wilson",
+      "firstName": "James",
+      "lastName": "Wilson",
+      "profilePic": "https://cdn.rideswift.com/drivers/james.jpg",
+      "phoneNo": "+919876543210",
+      "contactPhone": "+919876543210",
+      "isOnline": true,
+      "latitude": 28.552104,
+      "longitude": 77.375421,
+      "canCall": true,
+      "canChat": true,
+      "vehicle": {
+        "vehicleId": "vhid_3310",
+        "modelName": "Toyota Camry",
+        "plateNumber": "DL 01 AB 1234",
+        "vehicleModel": "Toyota Camry",
+        "vehiclePlateNo": "DL 01 AB 1234"
+      }
+    },
+    "vehicleCategory": {
+      "id": "vc_sedan",
+      "name": "Sedan",
+      "icon": "https://cdn.rideswift.com/icons/sedan.png",
+      "capacity": 4,
+      "superType": "CAB"
+    }
+  }
+}
+```
+
+---
+
+### 4.2 Get Booking Details
+
+`GET /v1/booking/details/:bookingId`
+
+Retrieves the comprehensive runtime state of a booking, eager-loading assigned driver profile, vehicle details, live status, OTP, and fare receipt.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Booking identifier (e.g. `BK-100492`). |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking details fetched successfully",
+  "data": {
+    "bookingId": "BK-100492",
+    "displayId": "BK-100492",
+    "status": "ACCEPTED",
+    "bookingType": "NORMAL",
+    "rideOtp": "4921",
+    "pickupAddress": "Sector 62, Noida, UP",
+    "dropAddress": "Connaught Place, New Delhi",
+    "subtotal": 320.00,
+    "finalFare": 320.00,
+    "paymentMethod": "CASH",
+    "paymentStatus": "PENDING",
+    "driver": {
+      "driverId": "drv_881920aabb",
+      "fullName": "Vikram Singh",
+      "phoneNo": "+919876543210",
+      "profilePic": "https://cdn.rideswift.com/avatars/vikram.jpg",
+      "rating": 4.92,
+      "vehicle": {
+        "vehicleNumber": "DL 01 AB 1234",
+        "brandName": "Toyota",
+        "modelName": "Etios",
+        "color": "White"
+      }
+    },
+    "vehicleCategory": {
+      "id": "cat_sedan_01",
+      "name": "Sedan Prime",
+      "icon": "https://cdn.rideswift.com/icons/sedan.png",
+      "capacity": 4,
+      "superType": "CAR"
+    }
+  }
+}
+```
+
+---
+
+### 4.2 Live GPS Tracking
+
+`GET /v1/booking/track/:bookingId`
+
+Delivers high-frequency real-time driver coordinates and heading for live passenger map tracking.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target booking identifier. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Live driver location fetched successfully",
+  "data": {
+    "bookingId": "BK-100492",
+    "status": "IN_PROGRESS",
+    "driverLocation": {
+      "latitude": 28.5562,
+      "longitude": 77.1000,
+      "heading": 180
+    }
+  }
+}
+```
+
+---
+
+### 4.3 Pause Ongoing Ride
+
+`POST /v1/booking/pause`
+
+Pauses an ongoing ride for shopping, ATM, or errand halts. Activates waiting fee timers.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK-100492",
+  "pauseReason": "Shopping errand stop"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target booking identifier. |
+| `pauseReason` | `string` | Optional | Halt reason description. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Ride paused successfully",
+  "data": {
+    "bookingId": "BK-100492",
+    "isPaused": true,
+    "pausedAt": "2026-03-24T10:25:00.000Z"
+  }
+}
+```
+
+---
+
+### 4.4 Resume Paused Ride
+
+`POST /v1/booking/resume`
+
+Resumes a previously paused trip and concludes the waiting time charge accrual.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK-100492"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target booking identifier. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Ride resumed successfully",
+  "data": {
+    "bookingId": "BK-100492",
+    "isPaused": false,
+    "resumedAt": "2026-03-24T10:35:00.000Z"
+  }
+}
+```
+
+---
+
+### 4.5 Cancel Booking
+
+`POST /v1/booking/cancel`
+
+Cancels an ongoing dispatch or confirmed ride, records passenger cancellation reason, evaluates grace periods from merchant pricing rules, settles cancellation fees via wallet or rolls over to the next ride, and notifies the assigned driver.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK-100492",
+  "cancelReason": "Expected wait time was too high",
+  "cancelNote": "Driver was moving in opposite direction"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Booking display ID or UUID. |
+| `cancelReason` | `string` | Optional | Categorized cancellation reason string. |
+| `cancelNote` | `string` | Optional | Free-text cancellation explanation. |
+
+#### Business Logic
+- Verifies booking exists, belongs to calling passenger, and is not already in terminal status (`COMPLETED`, `CANCELED`).
+- Evaluates elapsed minutes against tenant free cancellation window (`cancellationFeeAfterMin`).
+- If fee applies, attempts wallet debit first (`PAID_WALLET`). If wallet is empty or insufficient, rolls fee over to the passenger's next ride (`PENDING`).
+- Broadcasts real-time socket events `booking.cancelled` to release the assigned driver.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking cancelled successfully",
+  "data": {
+    "bookingId": "BK-100492",
+    "status": "CANCELED",
+    "cancellationFee": 50.00,
+    "cancellationFeeStatus": "PAID_WALLET",
+    "cancellationMessage": "₹50 deducted from wallet.",
+    "cancellationFeeDetails": {
+      "cancellationFee": 50.00,
+      "cancellationFeeStatus": "PAID_WALLET",
+      "paidViaWallet": 50.00,
+      "remainingNextRide": 0,
+      "elapsedMinutes": 5.2,
+      "freeWindowMin": 3
+    }
+  }
+}
+```
+
+---
+
+### 4.6 Passenger Ride History
+
+`GET /v1/booking/history`
+
+Retrieves paginated passenger booking ledger across all service categories with multi-parameter filtering. When filtering for scheduled rides (`status=SCHEDULED` or `bookingMode=SCHEDULE` or `isScheduled=true`), the engine automatically returns both `SCHEDULED` (awaiting driver assignment) and `SCHEDULED_CONFIRMED` (driver assigned/confirmed) bookings, ordered chronologically by pickup time (`scheduledAt`).
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `50` | Records per page. |
+| `status` | `string` | Optional | None | `SCHEDULED`, `SCHEDULED_CONFIRMED`, `COMPLETED`, `CANCELED`, `SEARCHING`, `ARRIVED`, `IN_PROGRESS`, `ALL` | Filter by trip status. Passing `SCHEDULED` automatically includes both `SCHEDULED` and `SCHEDULED_CONFIRMED`. Supports comma-separated values. |
+| `bookingType` | `string` | Optional | None | `NORMAL`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`, `ALL` | Filter by service category. |
+| `bookingMode` | `string` | Optional | None | `BOOK_NOW`, `SCHEDULE`, `ALL` | Instant vs scheduled trips. |
+| `isScheduled` | `boolean` | Optional | None | `true`, `false` | Explicit filter on scheduled boolean. |
+| `tripSource` | `string` | Optional | None | `APP`, `WEB`, `MERCHANT_PORTAL`, `ALL` | Filter by booking channel. |
+| `paymentStatus` | `string` | Optional | None | `PENDING`, `PAID`, `FAILED`, `REFUNDED`, `ALL` | Filter by payment status. |
+| `startDate` | `string` | Optional | None | ISO 8601 Datetime | Date range start filter on `createdAt`. |
+| `endDate` | `string` | Optional | None | ISO 8601 Datetime | Date range end filter on `createdAt`. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Booking history fetched successfully",
+  "error": "",
+  "items": {
+    "items": [
+      {
+        "bookingId": "BK1792557978327",
+        "displayId": "RS-168401",
+        "bookingType": "NORMAL",
+        "status": "SCHEDULED_CONFIRMED",
+        "paymentStatus": "PENDING",
+        "paymentMethod": "CASH",
+        "createdAt": "2026-10-21T08:00:00.000Z",
+        "scheduledAt": "2026-10-22T09:30:00.000Z",
+        "isScheduled": true,
+        "isTrackable": false,
+        "isCancelable": true,
+        "pickupAddress": "309, AB Rd, Indore, MP",
+        "dropAddress": "104, Nanda Nagar, Indore, MP",
+        "finalFare": "330.89",
+        "currencySymbol": "₹",
+        "vehicleCategoryName": "Sedan",
+        "driver": {
+          "driverId": "b1bee53f-b975-4902-9c52-22b063001449",
+          "name": "Harsh Verma",
+          "phoneNo": "+919876543210",
+          "profilePic": "https://example.com/driver.png",
+          "vehiclePlateNo": "MP-09-AB-1234"
+        }
+      }
+    ],
+    "summary": {
+      "totalRows": 1,
+      "page": 1,
+      "limit": 10,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 4.7 Passenger Recent Rides
+
+`GET /v1/booking/recent`
+
+Retrieves the 5 most recent trips for the authenticated passenger with complete pickup/drop coordinates, final fare receipt, and driver details. Specifically designed for passenger apps to display recent activity on home/booking screens and enable instant 1-click re-booking.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values | Description |
+|---|---|---|---|---|---|
+| `limit` | `integer` | Optional | `5` | Min: `1`, Max: `20` | Maximum number of recent rides to retrieve. |
+| `status` | `string` | Optional | `ALL` | `COMPLETED`, `CANCELED`, `SCHEDULED`, `ALL` | Filter recent rides by status. Passing `ALL` fetches across all statuses. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Recent rides fetched successfully",
+  "error": "",
+  "items": [
+    {
+      "bookingId": "BK1792557978327",
+      "displayId": "RS-168401",
+      "bookingType": "NORMAL",
+      "status": "COMPLETED",
+      "paymentStatus": "PAID",
+      "paymentMethod": "CASH",
+      "createdAt": "2026-10-21T08:00:00.000Z",
+      "scheduledAt": null,
+      "isScheduled": false,
+      "pickupAddress": "309, AB Rd, Part I, Scheme No 114, Indore, Madhya Pradesh 452010, India",
+      "pickupLat": 22.7715226,
+      "pickupLng": 75.8978499,
+      "dropAddress": "104, Rd Number 2, Nanda Nagar, Indore, Madhya Pradesh 452011, India",
+      "dropLat": 22.7533112,
+      "dropLng": 75.8821445,
+      "finalFare": "330.89",
+      "currencySymbol": "₹",
+      "vehicleCategoryName": "Sedan",
+      "driver": {
+        "driverId": "b1bee53f-b975-4902-9c52-22b063001449",
+        "name": "Harsh Verma",
+        "phoneNo": "+919876543210",
+        "profilePic": "https://example.com/driver.png",
+        "vehiclePlateNo": "MP-09-AB-1234"
+      }
+    }
+  ]
+}
+```
+
+---
+
+## 5. Web Booking & Direct Portal APIs
+
+The **Web Booking Gateway** under `/v1/booking/web/*` provides specialized endpoints tailored for web dispatch portals, corporate booking dashboards, and desktop browsers. It specifically supports long-distance and advance-reservation services (**Rental, Outstation, and Airport**) with booker contact auto-filling, recipient address defaulting, and advance payment escrow enforcement.
+
+### 5.1 Create Web Portal Booking
+
+`POST /v1/booking/web/create`
+
+Dedicated endpoint for web portal bookings. Validates booker contact coordinates (`contactDetails`), sets `tripSource = 'WEB'`, auto-fills default user profile coordinates when omitted, auto-generates 4-digit ride OTP, and verifies advance escrow requirements.
+
+#### Supported Services Matrix
+
+| Service Type | Permitted Booking Types | Advance Escrow Support |
+|---|---|---|
+| `RENTAL` | `RENTAL` | Supported (Escrow rule evaluated against merchant pricing). |
+| `OUTSTATION` | `OUTSTATION` | Supported (Escrow rule evaluated against merchant pricing). |
+| `AIRPORT` | `AIRPORT` | Supported (Escrow rule evaluated against merchant pricing). |
+
+---
+
+#### Variant 5.1.1: Web Hourly Rental Booking (`RENTAL`)
+
+##### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "RENTAL",
+    "bookingMode": "BOOK_NOW",
+    "vehicleCategoryId": "cat_sedan_01",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, UP"
+    },
+    "paymentMethod": "ONLINE",
+    "fare": 1200.00,
+    "advanceAmount": 300.00,
+    "advancePaymentMethod": "ONLINE",
+    "advancePaymentStatus": "PAID"
+  },
+  "contactDetails": {
+    "fullName": "Rajeev Sengupta",
+    "phone": "+919811224466",
+    "email": "rajeev.s@example.com",
+    "completeAddress": "Flat 402, Lotus Boulevard, Sector 100, Noida"
+  },
+  "serviceDetails": {
+    "packageHours": 4,
+    "packageKms": 40,
+    "packageId": "pkg_rental_4h40k",
+    "instructions": "Full day client meetings across Delhi NCR"
+  }
+}
+```
+
+##### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `common.bookingType` | `string` | **Required** | Must be `RENTAL`. |
+| `common.vehicleCategoryId` | `string` | **Required** | Vehicle category UUID. |
+| `common.pickupLocation` | `object` | **Required** | Pickup latitude, longitude, and address. |
+| `contactDetails.fullName` | `string` | Optional | Booker contact name (falls back to user profile). |
+| `contactDetails.phone` | `string` | Optional | Booker contact phone (falls back to user profile). |
+| `contactDetails.email` | `string` | Optional | Booker contact email. |
+| `contactDetails.completeAddress` | `string` | Optional | Detailed building / flat / landmark address. |
+| `serviceDetails.packageHours` | `number` | **Required** | Package allocated hours. |
+| `serviceDetails.packageKms` | `number` | **Required** | Package allocated distance. |
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Web rental booking created successfully",
+  "data": {
+    "bookingId": "BK-WEB-10021",
+    "displayId": "BK-WEB-10021",
+    "bookingType": "RENTAL",
+    "status": "SEARCHING",
+    "rideOtp": "4912",
+    "startOtp": "4912",
+    "fare": 1200.00,
+    "advanceAmount": 300.00,
+    "advancePaymentStatus": "PAID",
+    "bookedFor": "OTHER",
+    "contactDetails": {
+      "fullName": "Rajeev Sengupta",
+      "phone": "+919811224466",
+      "email": "rajeev.s@example.com",
+      "completeAddress": "Flat 402, Lotus Boulevard, Sector 100, Noida"
+    },
+    "pickupAddress": "Flat 402, Lotus Boulevard, Sector 100, Noida"
+  }
+}
+```
+
+---
+
+#### Variant 5.1.2: Web Outstation Round-Trip Booking (`OUTSTATION`)
+
+##### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "OUTSTATION",
+    "bookingMode": "SCHEDULE",
+    "vehicleCategoryId": "cat_suv_01",
+    "isScheduled": true,
+    "scheduledAt": "2026-03-26T06:00:00.000Z",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, UP"
+    },
+    "dropLocation": {
+      "latitude": 26.9124,
+      "longitude": 75.7873,
+      "address": "MI Road, Jaipur, Rajasthan"
+    },
+    "paymentMethod": "ONLINE",
+    "fare": 6800.00,
+    "advanceAmount": 1700.00,
+    "advancePaymentMethod": "ONLINE",
+    "advancePaymentStatus": "PAID"
+  },
+  "contactDetails": {
+    "fullName": "Siddharth Malhotra",
+    "phone": "+919822334455",
+    "email": "siddharth@example.com",
+    "completeAddress": "Tower 4, Express Greens, Sector 78, Noida"
+  },
+  "serviceDetails": {
+    "tripMode": "ROUND_TRIP",
+    "departureDate": "2026-03-26T06:00:00.000Z",
+    "returnDate": "2026-03-27T21:00:00.000Z",
+    "daysCount": 2,
+    "driverAllowance": 600.00
+  }
+}
+```
+
+##### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `common.bookingType` | `string` | **Required** | Must be `OUTSTATION`. |
+| `common.dropLocation` | `object` | **Required** | Outstation destination location coordinates. |
+| `serviceDetails.tripMode` | `string` | **Required** | `ONE_WAY` or `ROUND_TRIP`. |
+| `serviceDetails.departureDate` | `string` | **Required** | Departure datetime in ISO 8601 format. |
+| `serviceDetails.returnDate` | `string` | Conditional | Required when `tripMode === 'ROUND_TRIP'`. |
+| `serviceDetails.daysCount` | `number` | **Required** | Number of trip days. |
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Web outstation booking created successfully",
+  "data": {
+    "bookingId": "BK-WEB-10022",
+    "displayId": "BK-WEB-10022",
+    "bookingType": "OUTSTATION",
+    "status": "SCHEDULED",
+    "rideOtp": "6731",
+    "startOtp": "6731",
+    "fare": 6800.00,
+    "advanceAmount": 1700.00,
+    "advancePaymentStatus": "PAID",
+    "tripMode": "ROUND_TRIP",
+    "bookedFor": "OTHER",
+    "contactDetails": {
+      "fullName": "Siddharth Malhotra",
+      "phone": "+919822334455",
+      "email": "siddharth@example.com",
+      "completeAddress": "Tower 4, Express Greens, Sector 78, Noida"
+    },
+    "pickupAddress": "Tower 4, Express Greens, Sector 78, Noida",
+    "dropAddress": "MI Road, Jaipur, Rajasthan"
+  }
+}
+```
+
+---
+
+#### Variant 5.1.3: Web Airport Terminal Transfer Booking (`AIRPORT`)
+
+##### Request Body (`application/json`)
+
+```json
+{
+  "common": {
+    "bookingType": "AIRPORT",
+    "bookingMode": "BOOK_NOW",
+    "vehicleCategoryId": "cat_sedan_01",
+    "pickupLocation": {
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "address": "Sector 62, Noida, UP"
+    },
+    "dropLocation": {
+      "latitude": 28.5562,
+      "longitude": 77.1000,
+      "address": "IGI Airport Terminal 3, New Delhi"
+    },
+    "paymentMethod": "ONLINE",
+    "fare": 850.00,
+    "advanceAmount": 250.00,
+    "advancePaymentMethod": "ONLINE",
+    "advancePaymentStatus": "PAID"
+  },
+  "contactDetails": {
+    "fullName": "Ananya Roy",
+    "phone": "+919811447788",
+    "email": "ananya.roy@example.com",
+    "completeAddress": "Flat 301, Pinnacle Tower, Sector 62, Noida"
+  },
+  "serviceDetails": {
+    "tripType": "DROP_TO_AIRPORT",
+    "terminal": "T3",
+    "flightNumber": "AI-102"
+  }
+}
+```
+
+##### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `common.bookingType` | `string` | **Required** | Must be `AIRPORT`. |
+| `serviceDetails.tripType` | `string` | **Required** | `DROP_TO_AIRPORT` or `PICKUP_FROM_AIRPORT`. |
+| `serviceDetails.terminal` | `string` | Optional | Airport terminal identifier (e.g. `T3`). |
+| `serviceDetails.flightNumber` | `string` | Optional | Inbound/outbound airline flight code. |
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Web airport booking created successfully",
+  "data": {
+    "bookingId": "BK-WEB-10023",
+    "displayId": "BK-WEB-10023",
+    "bookingType": "AIRPORT",
+    "status": "SEARCHING",
+    "rideOtp": "8124",
+    "startOtp": "8124",
+    "fare": 850.00,
+    "advanceAmount": 250.00,
+    "advancePaymentStatus": "PAID",
+    "tripType": "DROP_TO_AIRPORT",
+    "terminal": "T3",
+    "bookedFor": "OTHER",
+    "contactDetails": {
+      "fullName": "Ananya Roy",
+      "phone": "+919811447788",
+      "email": "ananya.roy@example.com",
+      "completeAddress": "Flat 301, Pinnacle Tower, Sector 62, Noida"
+    },
+    "pickupAddress": "Flat 301, Pinnacle Tower, Sector 62, Noida",
+    "dropAddress": "IGI Airport Terminal 3, New Delhi"
+  }
+}
+```
+
+---
+
+### 5.2 Get Web Booker Contact Details
+
+`GET /v1/booking/web/contact-details`
+
+Retrieves saved default contact coordinates from the authenticated user profile and their latest booking pickup address for instant form pre-filling on web booking portals.
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Web contact details fetched successfully",
+  "data": {
+    "fullName": "Rajeev Sengupta",
+    "phone": "+919811224466",
+    "email": "rajeev.s@example.com",
+    "completeAddress": "Flat 402, Lotus Boulevard, Sector 100, Noida"
+  }
+}
+```
+
+---
+
+### 5.3 Update Web Booker Contact Details
+
+`PUT /v1/booking/web/contact-details`
+
+Updates default web booker profile coordinates (`fullName`, `phoneNo`, `email`).
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "fullName": "Rajeev Sengupta",
+  "phone": "+919811224466",
+  "email": "rajeev.updated@example.com"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `fullName` | `string` | Optional | Updated user full name. |
+| `phone` | `string` | Optional | Updated user phone number. |
+| `email` | `string` | Optional | Updated user email address. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Web contact details updated successfully",
+  "data": {
+    "fullName": "Rajeev Sengupta",
+    "phone": "+919811224466",
+    "email": "rajeev.updated@example.com"
+  }
+}
+```
+
+---
+
+## 6. Live Ride Tracking & Sharing Lifecycle
+
+The platform provides a secure, token-governed public tracking ecosystem:
+1. **Dynamic Branded Domain:** Resolves the merchant's configured `trackingDomain` from `MerchantSetting`, defaulting to the global tracking web URL.
+2. **Ephemeral Unguessable Token:** Created via cryptographically secure random bytes upon ride creation and invalidates immediately upon trip termination (`COMPLETED`, `CANCELED`, `NO_DRIVER_FOUND`).
+3. **Open Access:** The public tracking web portal consumes `GET /v1/booking/public/track/:token` with zero authentication headers or keys required.
+
+---
+
+### 6.1 Share Ride Tracking
+
+`POST /v1/booking/share-tracking`
+
+Generates an active tracking URL and pre-formatted broadcast message. Records the share action in the `ride_share_table`.
+
+#### Variant 1: Share via Shareable Web Link (`LINK`)
+
+##### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK1729500123456",
+  "shareType": "LINK"
+}
+```
+
+##### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | Required | Active booking identifier owned by the passenger. |
+| `shareType` | `enum` | Required | Sharing channel: `LINK`. |
+
+##### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Ride tracking shared successfully.",
+  "error": "",
+  "items": {
+    "shareId": "7f8b9c1d-2e3a-4b5c-6d7e-8f9a0b1c2d3e",
+    "bookingId": "BK1729500123456",
+    "shareType": "LINK",
+    "sharedTo": null,
+    "trackingToken": "trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "trackingUrl": "https://track.citycabs.in/trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "shareMessage": "Track my City Cabs ride from Connaught Place to DLF Cyber City: https://track.citycabs.in/trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "createdAt": "2026-10-21T16:30:00.000Z"
+  }
+}
+```
+
+#### Variant 2: Share via SMS (`SMS`)
+
+##### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK1729500123456",
+  "shareType": "SMS",
+  "sharedTo": "+919876543210"
+}
+```
+
+##### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | Required | Active booking identifier owned by the passenger. |
+| `shareType` | `enum` | Required | Sharing channel: `SMS`. |
+| `sharedTo` | `string` | Required | Recipient mobile number with country code. |
+
+##### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Ride tracking shared successfully.",
+  "error": "",
+  "items": {
+    "shareId": "8a1c9e2b-3f4a-5b6c-7d8e-9f0a1b2c3d4e",
+    "bookingId": "BK1729500123456",
+    "shareType": "SMS",
+    "sharedTo": "+919876543210",
+    "trackingToken": "trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "trackingUrl": "https://track.citycabs.in/trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "shareMessage": "Track my City Cabs ride from Connaught Place to DLF Cyber City: https://track.citycabs.in/trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "createdAt": "2026-10-21T16:30:00.000Z"
+  }
+}
+```
+
+#### Variant 3: Share via WhatsApp (`WHATSAPP`)
+
+##### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK1729500123456",
+  "shareType": "WHATSAPP",
+  "sharedTo": "+919876543210"
+}
+```
+
+##### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | Required | Active booking identifier owned by the passenger. |
+| `shareType` | `enum` | Required | Sharing channel: `WHATSAPP`. |
+| `sharedTo` | `string` | Optional | Recipient WhatsApp contact number. |
+
+##### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Ride tracking shared successfully.",
+  "error": "",
+  "items": {
+    "shareId": "9b2d0f3c-4a5b-6c7d-8e9f-0a1b2c3d4e5f",
+    "bookingId": "BK1729500123456",
+    "shareType": "WHATSAPP",
+    "sharedTo": "+919876543210",
+    "trackingToken": "trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "trackingUrl": "https://track.citycabs.in/trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "shareMessage": "Track my City Cabs ride from Connaught Place to DLF Cyber City: https://track.citycabs.in/trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "createdAt": "2026-10-21T16:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 6.2 Open Public Live Ride Tracking
+
+`GET /v1/booking/public/track/:token`
+
+Public web endpoint accessible without authentication headers, bearer tokens, or API keys. Designed for real-time tracking web portals, family members, or emergency monitors.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `token` | `string` | Required | Unique 32-character tracking token (e.g., `trk_4a9f82d1c7e6b503829104fc81920ae1`). |
+
+#### Case A: Active Ride in Progress (`200 OK`)
+
+##### Response Preview
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Live ride tracking data fetched successfully.",
+  "error": "",
+  "items": {
+    "bookingId": "BK1729500123456",
+    "trackingToken": "trk_4a9f82d1c7e6b503829104fc81920ae1",
+    "status": "inProgress",
+    "bookingType": "normal",
+    "isExpired": false,
+    "merchant": {
+      "merchantId": "297c95a0-9fe7-4816-ab96-a028ced32b99",
+      "name": "City Cabs",
+      "supportNumber": "+918001234567",
+      "supportEmail": "support@citycabs.in",
+      "logoUrl": "https://storage.googleapis.com/qubcab--live.firebasestorage.app/merchants/citycabs.png"
+    },
+    "tripDetails": {
+      "pickupAddress": "Connaught Place, New Delhi",
+      "pickupLat": 28.6315,
+      "pickupLong": 77.2167,
+      "dropAddress": "DLF Cyber City, Gurugram",
+      "dropLat": 28.495,
+      "dropLong": 77.0895,
+      "estimatedDistanceKm": 24.5,
+      "estimatedDurationMin": 42,
+      "startedAt": "2026-10-21T16:25:00.000Z"
+    },
+    "driver": {
+      "name": "Rajesh Kumar",
+      "rating": 4.85,
+      "phone": "+91******3210",
+      "profileImage": "https://storage.googleapis.com/qubcab--live.firebasestorage.app/drivers/rajesh.jpg"
+    },
+    "vehicle": {
+      "category": "Sedan",
+      "model": "Maruti Dzire",
+      "plateNo": "DL 01 AB 1234",
+      "superType": "CAR",
+      "icon": null
+    },
+    "liveLocation": {
+      "latitude": 28.5821,
+      "longitude": 77.1742,
+      "heading": 0,
+      "lastUpdated": "2026-10-21T16:32:15.000Z"
+    }
+  }
+}
+```
+
+#### Case B: Completed Ride / Expired Token (`410 Gone`)
+
+##### Response Preview
+
+```json
+{
+  "status": false,
+  "subCode": 410,
+  "message": "This tracking link has expired because the trip has ended.",
+  "error": "TRACKING_EXPIRED",
+  "items": {
+    "bookingId": "BK1729500123456",
+    "status": "completed",
+    "bookingType": "normal",
+    "isExpired": true,
+    "completedAt": "2026-10-21T16:45:10.000Z",
+    "pickupAddress": "Connaught Place, New Delhi",
+    "dropAddress": "DLF Cyber City, Gurugram",
+    "canceledBy": null
+  }
+}
+```
+
+#### Case C: Canceled Ride (`410 Gone`)
+
+##### Response Preview
+
+```json
+{
+  "status": false,
+  "subCode": 410,
+  "message": "This tracking link has expired because the booking was cancelled.",
+  "error": "TRACKING_EXPIRED",
+  "items": {
+    "bookingId": "BK1729500123456",
+    "status": "canceled",
+    "bookingType": "normal",
+    "isExpired": true,
+    "completedAt": "2026-10-21T16:28:00.000Z",
+    "pickupAddress": "Connaught Place, New Delhi",
+    "dropAddress": "DLF Cyber City, Gurugram",
+    "canceledBy": "PASSENGER"
+  }
+}
+```
+
+#### Case D: Invalid / Unknown Token (`404 Not Found`)
+
+##### Response Preview
+
+```json
+{
+  "status": false,
+  "subCode": 404,
+  "message": "Invalid tracking link or ride not found.",
+  "error": "NOT_FOUND",
+  "items": null
+}
+```
+

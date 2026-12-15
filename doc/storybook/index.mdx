@@ -1,0 +1,45 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Start Here" />
+
+# Project Docs Portal
+
+This docs set tracks the backend and shows it in a tree-based style that follows the real source folders.
+
+## What this portal covers
+
+- app-wide backend architecture
+- admin module tree
+- user module tree
+- driver module tree
+- shared auth and runtime flow
+- file-level module mapping
+
+## Start here
+
+- `App-Wise / Overview`
+- `App-Wise / Architecture`
+- `App-Wise / Realtime Sockets`
+- `App-Wise / Auth and Roles`
+- `App-Wise / Route Map`
+- `Module-Wise / Admin`
+- `Module-Wise / Merchant`
+- `Module-Wise / User`
+- `Module-Wise / Driver`
+
+## Current Status
+
+- Phase 1 is in place: tenant models and merchant-related enums are added.
+- Phase 2 is in place: platform merchant CRUD exists.
+- Phase 3 is in place: merchant context starts flowing through auth, token, and socket layers.
+- Merchant-side route tree now includes auth, dashboard, users, drivers, bookings, and vehicles.
+- Merchant document rule management is now part of the route tree.
+- The docs tree is being reorganized into source-folder style pages.
+
+## What still needs work
+
+- merchant panel routes
+- tenant-scoped booking, vehicle, and driver flows
+- runtime feature gating in business modules
+- merchant dashboard UX/API layer
+- merchant document rule review UI and document submission review polish

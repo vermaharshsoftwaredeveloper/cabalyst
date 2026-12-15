@@ -1,0 +1,32 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Merchant Management/App Wise/Overview" />
+
+# Overview
+
+The backend is moving from a package-based merchant idea to a merchant-management platform.
+
+## Product direction
+
+- Platform team creates and manages merchants.
+- Merchant status can be `ACTIVE`, `INACTIVE`, or `BLOCKED`.
+- Merchant features are assigned from the platform side.
+- Merchant users and drivers belong to one merchant tenant.
+- Merchant access is controlled by role plus feature flags.
+
+## Completed foundation
+
+- `Merchant`, `MerchantFeatureAccess`, and `MerchantAuditLog` models exist in Prisma.
+- `User` and `UserSession` now carry `merchantId`.
+- Merchant roles exist in RBAC.
+- Merchant CRUD APIs exist under admin routes.
+- Merchant middleware resolves merchant context from auth and request headers.
+- Token and socket payloads now propagate `merchantId`.
+
+## Why this matters
+
+The backend now has a tenant boundary. That boundary is what lets the rest of the modules safely become merchant-aware without leaking data across merchants.
+
+## Important rule
+
+Merchant is not just another role. Merchant is the tenant boundary.

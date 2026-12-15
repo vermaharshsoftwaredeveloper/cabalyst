@@ -1,0 +1,113 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/Dashboard" />
+
+# Dashboard
+
+## Purpose
+
+The **Dashboard** module is the command center for the SaaS Super Admin. It aggregates platform-wide business intelligence, monitoring merchant tenant acquisitions, active SaaS plan distributions, gross platform revenue metrics, master vehicle categories, and recent system audit activities.
+
+## Scope
+
+- **High-level KPI Monitoring:** Real-time metrics for total onboarded merchants, active plans, gross revenue, and vehicle types with historical period-over-period percentage comparisons.
+- **Revenue Analytics:** 6-month historical monthly bucket trend visualization.
+- **Tenant Distribution:** Merchant breakdown across different SaaS subscription plans (Starter, Growth, Enterprise).
+- **Recent Activity Trail:** Live stream of the 5 most recent administrative actions executed across the platform.
+- **Dynamic Filtering:** Filter analytics by specific date ranges (`dateFrom`, `dateTo`) and specific plan filters (`planId`, `planSlug`).
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/admin/dashboard/dashboard.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/dashboard/dashboard.routes.js)
+- **Controller:** [`src/api/v1/controller/admin/dashboard/dashboard.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/dashboard/dashboard.controller.js)
+- **Helper:** [`src/api/v1/helper/admin/dashboard/dashboard.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/dashboard/dashboard.helper.js)
+- **RBAC Enforcement:** [`src/api/v1/middlewares/permission.middleware.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/middlewares/permission.middleware.js) (`rbacModules.REPORTS`, `read`)
+
+## API Endpoints
+
+### 1. Get Dashboard Overview Analytics
+- **Method:** `GET`
+- **Path:** `/v1/dashboard/overview`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+- **Query Parameters:**
+  - `dateFrom` (Optional, ISO Date / YYYY-MM-DD): Start date of current period (defaults to 6 days ago).
+  - `dateTo` (Optional, ISO Date / YYYY-MM-DD): End date of current period (defaults to now).
+  - `planId` (Optional, String): Filter metrics for a specific SaaS plan ID.
+  - `planSlug` (Optional, String): Filter metrics by plan slug.
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Admin dashboard overview fetched successfully",
+  "data": {
+    "summary": {
+      "totalMerchants": {
+        "value": 24,
+        "changeText": "+14% vs previous period"
+      },
+      "activePlans": {
+        "value": 3,
+        "changeText": "3 active"
+      },
+      "monthlyRevenue": {
+        "value": 18450.50,
+        "formattedValue": "$18.5K",
+        "changeText": "+10% vs previous period"
+      },
+      "vehicleCategories": {
+        "value": 6,
+        "changeText": "+0% vs previous period"
+      }
+    },
+    "charts": {
+      "revenueTrend": {
+        "labels": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"],
+        "data": [12000, 14200, 13800, 16100, 17500, 18450.50]
+      },
+      "planDistribution": [
+        {
+          "planId": "cm2plan001",
+          "slug": "starter",
+          "name": "Starter Plan",
+          "count": 14
+        },
+        {
+          "planId": "cm2plan002",
+          "slug": "enterprise",
+          "name": "Enterprise Plan",
+          "count": 10
+        }
+      ]
+    },
+    "recentActivity": [
+      {
+        "action": "CREATE_MERCHANT",
+        "module": "MERCHANTS",
+        "description": "Created new merchant tenant: Metro Cabs Ltd",
+        "performedBy": {
+          "fullName": "Super Admin",
+          "email": "admin@rideswift.com"
+        },
+        "createdAt": "2026-09-18T10:15:30.000Z"
+      },
+      {
+        "action": "UPDATE_PLAN",
+        "module": "PLANS",
+        "description": "Updated pricing for Enterprise Plan",
+        "performedBy": {
+          "fullName": "Super Admin",
+          "email": "admin@rideswift.com"
+        },
+        "createdAt": "2026-09-18T09:30:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+## UI Panel Representation
+
+- **Metric Cards:** Displays 4 top cards with value, formatted text, and green/red period-over-period percentage badges.
+- **Analytics Charts:** Monthly Revenue Line Chart & Plan Distribution Donut Chart.
+- **Activity Log Feed:** Stream showing actor avatar, timestamp, action tag, and description.

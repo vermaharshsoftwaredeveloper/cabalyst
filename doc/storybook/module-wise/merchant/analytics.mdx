@@ -1,0 +1,223 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Analytics" />
+
+# Merchant Analytics
+
+## Purpose
+
+The **Merchant Analytics** module provides deep business intelligence for tenant fleet owners and operators. It analyzes revenue performance across service types, evaluates hourly and daily booking patterns, tracks passenger retention and cumulative growth, monitors driver performance and fleet efficiency, and provides multi-tab Excel export capabilities.
+
+> **Note:** As per configuration, demand funnel analysis is excluded. The analytics engine focuses on completed operations, time trends, passenger growth, and driver fleet performance.
+
+## Scope
+
+- **Rides & Revenue Distribution:** Breakdown of completed trips and revenue across service categories (`Local`, `Outstation`, `Airport`, `Rental`, `Parcel`) with counts, totals, and proportional shares.
+- **Hourly Time Analytics:** 2-hour interval time-bin analysis (6AM, 8AM, 10AM, 12PM, 2PM, 4PM, 6PM, 8PM, 10PM, 12AM, 2AM, 4AM) based on actual ride completion timestamps.
+- **Day-of-Week Analytics:** Monday through Sunday distribution identifying high-volume weekdays versus weekend travel spikes.
+- **Passenger / User Growth Analytics:** Passenger acquisition trends, active user counts, month-over-month growth rates, average trips per active user, average rider ratings, and 6-month cumulative user growth curves.
+- **Driver Fleet Performance:** Driver fleet size, month-over-month driver onboarding growth, live online driver counts, average driver ratings, trip averages, acceptance rates, completion rates, and on-time performance percentages.
+- **Excel Spreadsheet Export:** Multi-tab `.xlsx` workbook generator packaging all analytics dimensions into styled spreadsheets for offline analysis.
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/merchant/analytics/analytics.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/merchant/analytics/analytics.routes.js)
+- **Controller:** [`src/api/v1/controller/merchant/analytics/analytics.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/merchant/analytics/analytics.controller.js)
+- **Helper:** [`src/api/v1/helper/merchant/analytics/analytics.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/merchant/analytics/analytics.helper.js)
+- **Formatters:** [`src/api/v1/formatters/merchant/analytics/analytics.formatter.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/formatters/merchant/analytics/analytics.formatter.js)
+- **Permissions:** `requireMerchantOperation('REPORTS', 'read')`
+
+## API Endpoints
+
+### 1. Rides & Service Type Analytics
+- **Method:** `GET`
+- **Path:** `/v1/merchant/analytics/rides`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:** `fromDate` (YYYY-MM-DD), `toDate` (YYYY-MM-DD)
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Rides analytics fetched successfully",
+  "data": {
+    "summary": [
+      {
+        "type": "Local",
+        "count": 640,
+        "revenue": 12800.00
+      },
+      {
+        "type": "Outstation",
+        "count": 85,
+        "revenue": 8500.00
+      },
+      {
+        "type": "Airport",
+        "count": 120,
+        "revenue": 3600.00
+      },
+      {
+        "type": "Rental",
+        "count": 45,
+        "revenue": 2700.00
+      },
+      {
+        "type": "Parcel",
+        "count": 110,
+        "revenue": 1650.00
+      }
+    ],
+    "chart": {
+      "pie": [
+        { "label": "Local", "value": 640, "percentage": 64.0 },
+        { "label": "Outstation", "value": 85, "percentage": 8.5 },
+        { "label": "Airport", "value": 120, "percentage": 12.0 },
+        { "label": "Rental", "value": 45, "percentage": 4.5 },
+        { "label": "Parcel", "value": 110, "percentage": 11.0 }
+      ],
+      "bar": [
+        { "label": "Local", "value": 12800.00 },
+        { "label": "Outstation", "value": 8500.00 },
+        { "label": "Airport", "value": 3600.00 },
+        { "label": "Rental", "value": 2700.00 },
+        { "label": "Parcel", "value": 1650.00 }
+      ]
+    }
+  }
+}
+```
+
+### 2. Time-of-Day Hourly Analytics
+- **Method:** `GET`
+- **Path:** `/v1/merchant/analytics/time`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:** `fromDate`, `toDate`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Hourly analytics fetched successfully",
+  "data": {
+    "chart": [
+      { "label": "6AM", "count": 42 },
+      { "label": "8AM", "count": 128 },
+      { "label": "10AM", "count": 96 },
+      { "label": "12PM", "count": 75 },
+      { "label": "2PM", "count": 68 },
+      { "label": "4PM", "count": 110 },
+      { "label": "6PM", "count": 185 },
+      { "label": "8PM", "count": 140 },
+      { "label": "10PM", "count": 82 },
+      { "label": "12AM", "count": 35 },
+      { "label": "2AM", "count": 18 },
+      { "label": "4AM", "count": 20 }
+    ]
+  }
+}
+```
+
+### 3. Day-of-Week Analytics
+- **Method:** `GET`
+- **Path:** `/v1/merchant/analytics/days`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:** `fromDate`, `toDate`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Day-wise analytics fetched successfully",
+  "data": {
+    "chart": [
+      { "label": "Mon", "count": 145 },
+      { "label": "Tue", "count": 160 },
+      { "label": "Wed", "count": 155 },
+      { "label": "Thu", "count": 170 },
+      { "label": "Fri", "count": 220 },
+      { "label": "Sat", "count": 210 },
+      { "label": "Sun", "count": 180 }
+    ]
+  }
+}
+```
+
+### 4. Passenger / Users Analytics
+- **Method:** `GET`
+- **Path:** `/v1/merchant/analytics/users`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:** `fromDate`, `toDate`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Users analytics fetched successfully",
+  "data": {
+    "summary": {
+      "totalUsers": 1420,
+      "totalUsersGrowth": 15.2,
+      "activeUsers": 680,
+      "activeUsersGrowth": 12.4,
+      "avgTripsPerUser": 3.4,
+      "avgRating": 4.8
+    },
+    "chart": {
+      "growth": [
+        { "month": "Apr", "users": 850 },
+        { "month": "May", "users": 980 },
+        { "month": "Jun", "users": 1100 },
+        { "month": "Jul", "users": 1220 },
+        { "month": "Aug", "users": 1330 },
+        { "month": "Sep", "users": 1420 }
+      ]
+    }
+  }
+}
+```
+
+### 5. Drivers & Fleet Efficiency Analytics
+- **Method:** `GET`
+- **Path:** `/v1/merchant/analytics/drivers`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:** `fromDate`, `toDate`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Drivers analytics fetched successfully",
+  "data": {
+    "summary": {
+      "totalDrivers": 85,
+      "totalDriversGrowth": 8.0,
+      "onlineNow": 34,
+      "avgRating": 4.7,
+      "avgTrips": 28.5
+    },
+    "performanceMetrics": {
+      "acceptanceRate": 88.5,
+      "completionRate": 94.2,
+      "onTimeRate": 95.0,
+      "avgRatingPercent": 94.0
+    }
+  }
+}
+```
+
+### 6. Export Analytics to Excel
+- **Method:** `GET`
+- **Path:** `/v1/merchant/analytics/export`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:** `fromDate`, `toDate`
+- **Response:** Binary Stream (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`) generating a multi-tab workbook with styled headers and data tables for Rides, Time, Days, Users, and Drivers.
+
+## UI Panel Representation
+
+- **Service Type Breakdown Strip:** Donut / Pie chart illustrating passenger booking volume across Local, Rental, Outstation, Airport, and Parcel, flanked by revenue totals.
+- **Hourly Peak Curve:** Smooth line chart mapping the 24-hour day into 2-hour slots, visually highlighting morning and evening transit peaks.
+- **Day Comparison Bar Graph:** Side-by-side volume bars for Monday through Sunday.
+- **Passenger Growth Metrics:** KPI cards for Total Passengers, Active Monthly Riders, Average Trips per User, and cumulative 6-month growth trend.
+- **Driver Fleet Health:** Fleet capacity metrics, live online drivers count, and gauge meters for Acceptance Rate %, Completion Rate %, and On-Time performance.
+- **Export Toolbar:** Date range selector with instant `.xlsx` spreadsheet download button.

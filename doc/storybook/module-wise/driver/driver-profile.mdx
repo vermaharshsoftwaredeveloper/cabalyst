@@ -1,0 +1,476 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Profile & Shift Status" />
+
+# Driver Profile, Self-Service & Shift Status Management
+
+The **Driver Profile & Shift Status Module** governs the driver mobile application's personal profile view, demographic updates, duty shift availability toggles (Online / Offline), live GPS coordinate broadcasting, and driver operational KPI scorecards (total trips, acceptance rate, customer ratings, lifetime earnings).
+
+---
+
+## Architectural Gates & Security Middlewares
+
+Driver profile and shift endpoints under `/v1/driver` and `/v1/driverStatus` are protected by enterprise mobile app policies:
+- `authMiddleware`: Validates the driver's Bearer JWT and extracts `req.user` and `req.userId`.
+- `requireActiveAccount()`: Confirms the driver's account is not suspended or deactivated.
+- `requireAnyRole(['DRIVER'])`: Enforces strict role-based isolation, restricting access exclusively to authenticated drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce multi-tenant scoping.
+- `requireMerchantAppAccess()`: Validates that the merchant tenant's active SaaS subscription allows mobile driver app access.
+
+---
+
+## 1. Driver Self Profile APIs
+
+### 1.1 Get Authenticated Driver Profile (`/me`)
+
+`GET /v1/driver/me`
+
+Retrieves the authenticated driver's full account profile, assigned active vehicle, city hub, KYC compliance state, and account verification indicators.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves calling driver identity directly from `req.user.uid`.
+- Eagerly loads `DriverProfile`, associated `User`, assigned active `DriverVehicle`, vehicle category, and assigned city hub.
+- Formats response using `driverIncludeFormatter`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver profile fetched successfully.",
+  "data": {
+    "driverId": "usr_drv_881923aabbcc",
+    "firstName": "Vikram",
+    "lastName": "Singh",
+    "phoneNo": "9876543210",
+    "email": "vikram.singh@example.com",
+    "profilePic": "https://assets.metrofleet.com/drivers/vikram_profile.jpg",
+    "gender": "MALE",
+    "dateOfBirth": "1991-08-15T00:00:00.000Z",
+    "status": "ACTIVE",
+    "onboardingStatus": "COMPLETED",
+    "isOnline": true,
+    "isAvailable": true,
+    "isBlockedByAdmin": false,
+    "blockReason": null,
+    "subscriptionExpiresAt": "2026-04-20T23:59:59.000Z",
+    "isMerchantOwned": false,
+    "vehicle": {
+      "id": "veh_991823aabb",
+      "plateNumber": "DL01AB1234",
+      "rcNo": "RC-DL-2024-998811",
+      "verified": true,
+      "category": {
+        "id": "cat_sedan_01",
+        "name": "Sedan Prime",
+        "superType": "CAB"
+      }
+    },
+    "city": {
+      "id": "city_delhi_01",
+      "name": "Delhi NCR"
+    },
+    "createdAt": "2026-01-10T10:00:00.000Z",
+    "updatedAt": "2026-03-21T11:45:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.2 Driver Self-Service Update Profile
+
+`PUT /v1/driver/me` or `PUT /v1/driver/profile/update`
+
+Allows an authenticated driver to update their personal demographic credentials (name, profile picture, phone, email, date of birth, gender, operating city) from the driver mobile app.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+- `Content-Type: application/json`
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "firstName": "Vikram",
+  "lastName": "Singh",
+  "profilePic": "https://assets.metrofleet.com/drivers/vikram_profile_updated.jpg",
+  "gender": "MALE",
+  "dateOfBirth": "1991-08-15",
+  "cityId": "city_delhi_01"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `firstName` | `string` | Optional | None | Min: 1 char | Driver first name. |
+| `lastName` | `string` | Optional | None | Min: 1 char | Driver surname. |
+| `profilePic` | `string` | Optional | None | Valid HTTPS URL | Updated avatar photograph. |
+| `dateOfBirth` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Date of birth. |
+| `gender` | `string` | Optional | None | `MALE`, `FEMALE`, `OTHER` | Gender identification. |
+| `phoneNo` | `string` | Optional | None | 10 digits | Mobile number (must be unique across platform). |
+| `email` | `string` | Optional | None | Valid email format | Contact email (must be unique across platform). |
+| `cityId` | `string` | Optional | None | City UUID | Operating hub city identifier. |
+
+#### Business Logic
+- Resolves calling driver identity directly from `req.user.uid`.
+- Sanitizes input payload, explicitly barring modification of administrative fields (`status`, `onboardingStatus`, `isBlockedByAdmin`).
+- Updates `User` and `DriverProfile` records transactionally.
+- Returns complete updated driver object.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver updated successfully.",
+  "data": {
+    "driverId": "usr_drv_881923aabbcc",
+    "firstName": "Vikram",
+    "lastName": "Singh",
+    "gender": "MALE",
+    "dateOfBirth": "1991-08-15T00:00:00.000Z",
+    "profilePic": "https://assets.metrofleet.com/drivers/vikram_profile_updated.jpg",
+    "status": "ACTIVE",
+    "onboardingStatus": "COMPLETED",
+    "isOnline": true,
+    "isAvailable": true,
+    "cityId": "city_delhi_01",
+    "user": {
+      "uid": "usr_drv_881923aabbcc",
+      "displayId": "D001",
+      "email": "vikram.singh@example.com",
+      "phoneNo": "9876543210",
+      "countryCode": "+91",
+      "userRole": "DRIVER",
+      "merchantId": "mer_491823aabbcc"
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Get Driver Performance Summary & Scorecard
+
+`GET /v1/driver/summary`
+
+Delivers the driver's operational dashboard scorecard, aggregating total trip counts, completed trips, cancellations, live pending dispatch invitations, and the latest 5 completed journeys.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Queries `Booking` table filtered by `driverId`.
+- Calculates total trips, completed trips, cancelled trips, and currently active in-progress rides (`ACCEPTED`, `ARRIVED`, `IN_PROGRESS`).
+- Counts real-time incoming booking dispatch invitations in `BookingRequest` table (`status: ['SENT', 'PENDING']`).
+- Retrieves the last 5 completed trips with routes, fare amounts, and completion timestamps.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver summary fetched successfully.",
+  "data": {
+    "totalTrips": 348,
+    "completedTrips": 328,
+    "activeTrips": 1,
+    "canceledTrips": 19,
+    "pendingRequests": 0,
+    "recentTrips": [
+      {
+        "bookingId": "BK-100492",
+        "displayId": "BK-100492",
+        "status": "COMPLETED",
+        "bookingType": "LOCAL",
+        "finalFare": 320.00,
+        "pickupAddress": "Terminal 3, Indira Gandhi International Airport, New Delhi",
+        "dropAddress": "Cyber City, DLF Phase 2, Gurugram, Haryana",
+        "createdAt": "2026-03-21T12:00:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 1.4 Get Driver Help & Frequently Asked Questions
+
+`GET /v1/driver/faqs`
+
+Fetches published driver help center topics, payment procedures, safety protocols, and operational FAQs.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `category` | `string` | Optional | `ALL` | FAQ category filter (e.g. `PAYMENTS`, `TRIPS`, `SAFETY`). |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "FAQs fetched successfully.",
+  "data": [
+    {
+      "id": "faq_drv_001",
+      "question": "How are trip earnings transferred to my bank account?",
+      "answer": "Earnings are settled every Tuesday directly to your verified payout bank account.",
+      "category": "PAYMENTS"
+    },
+    {
+      "id": "faq_drv_002",
+      "question": "What should I do if a passenger does not show up?",
+      "answer": "Wait for 5 minutes at the pickup location and then tap 'Passenger No-Show'.",
+      "category": "TRIPS"
+    }
+  ]
+}
+```
+
+---
+
+### 1.5 Request Driver Account Deletion
+
+`DELETE /v1/driver/account/delete` or `DELETE /v1/driver/account`
+
+Marks the driver's account for deletion, immediately ending any active shifts, revoking online availability, and commencing a mandatory 30-day recovery grace period.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+
+#### Request Body
+None.
+
+#### Business Logic
+- Resolves calling driver identity from `req.user.uid`.
+- Checks if the account is already flagged for deletion. If true, returns `400 Bad Request` (`"Account already marked for deletion."`).
+- In a database transaction:
+  - Updates `User` with `isDeleted = true` and `deletedAt = new Date()`.
+  - Updates `DriverProfile` with `status = 'SUSPENDED'`, `availibility = false`, `isOnline = false`, and `isAvailable = false`.
+- During the subsequent 30-day grace period, the driver is blocked from accepting rides or going online, but retains access to `GET /v1/driver/me` (to display the account recovery banner) and `PUT /v1/driver/account/recover`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Account marked for deletion. You have 30 days to recover it before permanent removal.",
+  "data": {
+    "isDeleted": true,
+    "deletedAt": "2026-03-21T12:00:00.000Z",
+    "daysLeftForDeletion": 30
+  }
+}
+```
+
+---
+
+### 1.6 Recover Driver Account Within 30 Days
+
+`PUT /v1/driver/account/recover`
+
+Cancels a pending account deletion request if executed within the 30-day grace period, fully restoring driver access and account status.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+
+#### Request Body
+None.
+
+#### Business Logic
+- Resolves calling driver identity from `req.user.uid`.
+- Verifies that the account is currently marked for deletion (`isDeleted = true`). If already active, returns `400 Bad Request` (`"Account is already active."`).
+- Computes remaining days in the grace period. If 30 days have fully elapsed (`daysRemaining === 0`), returns `400 Bad Request` (`"Your account deletion grace period of 30 days has expired. Account cannot be recovered."`).
+- In a database transaction:
+  - Updates `User` with `isDeleted = false` and `deletedAt = null`.
+  - Restores `DriverProfile` status back to `ACTIVE` (if KYC onboarding is `COMPLETED`) or `INACTIVE`.
+- Unlocks full access across all mobile app endpoints.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Account recovered successfully.",
+  "data": {
+    "isDeleted": false,
+    "status": "ACTIVE"
+  }
+}
+```
+
+---
+
+## 2. Shift Availability & Geolocation Streaming APIs
+
+### 2.1 Get Real-Time Driver Shift Status
+
+`GET /v1/driverStatus`
+
+Retrieves the driver's current shift state (Online vs Offline), ride availability, assigned active vehicle ID, current GPS coordinates, and latest shift activity timestamp.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver status fetched successfully.",
+  "data": {
+    "driverId": "usr_drv_881923aabbcc",
+    "firstName": "Vikram",
+    "lastName": "Singh",
+    "accountStatus": "ACTIVE",
+    "onboardingStatus": "COMPLETED",
+    "isBlockedByAdmin": false,
+    "blockReason": null,
+    "isOnline": true,
+    "isAvailable": true,
+    "vehicleId": "veh_991823aabb",
+    "location": {
+      "lat": 28.5355,
+      "lng": 77.3910
+    },
+    "lastActivity": {
+      "id": "act_log_001",
+      "onlineAt": "2026-03-21T08:00:00.000Z",
+      "offlineAt": null,
+      "durationMinutes": null
+    },
+    "updatedAt": "2026-03-21T12:45:00.000Z",
+    "createdAt": "2026-01-10T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.2 Toggle Driver Shift Availability (Duty On / Off & GPS Streaming)
+
+`PUT /v1/driverStatus`
+
+Allows the driver to go **Online** (ready to receive booking dispatches) or **Offline** (shift ended), simultaneously broadcasting their current GPS coordinates.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+- `Content-Type: application/json`
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "isOnline": true,
+  "locationLat": 28.535512,
+  "locationLong": 77.391028
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `isOnline` | `boolean` | **Required** | `true` or `false` | Shift duty state toggle. |
+| `locationLat` | `number` | Optional | `-90` to `90` | Current latitude GPS coordinate. |
+| `locationLong` | `number` | Optional | `-180` to `180` | Current longitude GPS coordinate. |
+
+#### Business Logic
+- **Subscription Gate:** Verifies driver has an active SaaS plan or valid shift credit. If expired, rejects going online with `400 Bad Request` (`"Driver subscription plan has expired. Please renew to go online."`).
+- **Document Compliance Gate:** Verifies mandatory driver KYC (Driving License, Aadhaar/Identity) and assigned vehicle documents (RC, Insurance) are approved. If unapproved, rejects going online.
+- **Assigned Vehicle Gate:** Verifies driver has at least one active, verified default vehicle assigned.
+- Updates `isOnline`, `isAvailable = isOnline`, `locationLat`, `locationLong` on `DriverProfile`.
+- Automatically logs or closes session in `DriverActivityLog`, computing continuous duty duration.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver is now online.",
+  "data": {
+    "driverId": "usr_drv_881923aabbcc",
+    "isOnline": true,
+    "isAvailable": true,
+    "location": {
+      "lat": 28.535512,
+      "lng": 77.391028
+    },
+    "shiftStartedAt": "2026-03-21T08:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.3 Get Driver Shift Activity Log
+
+`GET /v1/driverStatus/activity`
+
+Delivers the driver's historical duty shift sessions, online durations, and break intervals.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+- `x-merchant-id: <MERCHANT_ID>`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Pagination page index. |
+| `limit` | `integer` | Optional | `10` | Records per page (Max: 50). |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver activity fetched successfully.",
+  "data": {
+    "totalSessions": 48,
+    "page": 1,
+    "limit": 10,
+    "items": [
+      {
+        "id": "act_log_101",
+        "onlineAt": "2026-03-21T08:00:00.000Z",
+        "offlineAt": "2026-03-21T16:30:00.000Z",
+        "durationMinutes": 510,
+        "createdAt": "2026-03-21T08:00:00.000Z"
+      }
+    ]
+  }
+}
+```

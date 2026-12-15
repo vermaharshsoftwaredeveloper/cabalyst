@@ -1,0 +1,488 @@
+{
+  "name": "Cabalyst Full Backend Local",
+  "values": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminRoleId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminUserId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminAuditLogId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "superAdminEmail",
+      "value": "harshdata06@gmail.com",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "superAdminPassword",
+      "value": "123456789",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantToken",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantCode",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantOwnerEmail",
+      "value": "owner.northwind@rideswift.com",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantOwnerPassword",
+      "value": "RideSwift@123",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantOwnerPhone",
+      "value": "9990002222",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "userToken",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "driverToken",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "userId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "driverUid",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "driverVehicleId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "userBookingId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "driverBookingId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "parcelBookingId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "airportBookingId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "rentalBookingId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "outstationBookingId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "contentSlug",
+      "value": "merchant-terms-conditions",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "paymentMethodId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "locationId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "contactId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "notificationId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminNotificationId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantNotificationId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "documentId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminDocumentId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "driverVehicleDocumentId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "alertId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantAccessSnapshot",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantAccessFeatures",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantAccessPermissions",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantAccessGrants",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantAccessGrantId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantDelegatedUserId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantAccessAuditLogId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "vehicleCategoryId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "serviceTypeId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "stateId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "cityId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "countryId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantUserId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantDriverId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantVehicleId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantDocumentRuleId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantInfoPageId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "vehicleDocumentConfigId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantBookingId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantPromoCodeId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantBannerId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantMilestoneId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantPricingRuleId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantPricingHistoryId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantAuditLogId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "platformSettingId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "platformSettingKey",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "platformSettingAccessAdminId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminDocumentTargetType",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "vehicleCategorySuggestionId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "countryDirectoryId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "stateDirectoryId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "cityDirectoryId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "languageDirectoryId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "marketCountryId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "zoneId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "saasPlanId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "passengerId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantRoleId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantStaffUserId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantRbacAuditLogId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "merchantDisplayId",
+      "value": "VT1752",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "trackingToken",
+      "value": "trk_4a9f82d1c7e6b503829104fc81920ae1",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "trackingDomain",
+      "value": "https://track.citycabs.in",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "intercityRouteId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    }
+  ],
+  "_postman_variable_scope": "environment",
+  "_postman_exported_at": "2026-07-08T09:40:36.767Z",
+  "_postman_exported_using": "RideSwift Postman Collection Builder"
+}

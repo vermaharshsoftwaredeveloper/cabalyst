@@ -1,0 +1,708 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Booking" />
+
+# Driver Trip Booking, Dispatch & Ride Lifecycle Management
+
+The **Driver Trip Booking & Ride Execution Module** governs incoming real-time ride dispatch requests, one-tap accept/reject workflows, trip progression lifecycles (Arrived at Pickup, Passenger OTP Verification, Trip Start, Milestone Timelines, and Trip Completion), cash fare collection, passenger no-shows, and cancellation handoffs.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All booking routes under `/v1/bookingRequest` and `/v1/driverBooking` are secured by enterprise middlewares:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Confirms driver account is in good standing.
+- `requireAnyRole(['DRIVER'])`: Restricts endpoint access strictly to active drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates mobile driver application entitlements.
+- `assertDriverBookingActionsEnabled()`: Platform feature toggle verifying driver trip actions are unlocked in tenant subscription.
+
+---
+
+## 1. Incoming Ride Dispatch Offers (`/v1/bookingRequest`)
+
+### 1.1 List Incoming Booking Requests (Radar Offers)
+
+`GET /v1/bookingRequest`
+
+Retrieves all active, unexpired ride dispatch invitations currently queued on the driver's screen.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Queries `BookingRequest` where `driverId = req.userId` and `status IN ['SENT', 'PENDING']`.
+- Filters out requests whose countdown expiry timer has lapsed (`expiresAt < now()`).
+- Eagerly loads associated `Booking` pickup/drop addresses, estimated distance, estimated trip duration, and estimated driver earnings.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver booking requests fetched successfully.",
+  "data": [
+    {
+      "id": "brq_991820aabb",
+      "bookingId": "BK-100492",
+      "displayId": "BK-100492",
+      "status": "SENT",
+      "serviceType": "LOCAL",
+      "pickupAddress": "Terminal 3, Indira Gandhi International Airport, New Delhi",
+      "dropAddress": "Cyber City, DLF Phase 2, Gurugram, Haryana",
+      "estimatedDistanceKm": 14.5,
+      "estimatedDurationMins": 25,
+      "estimatedEarnings": 280.00,
+      "paymentMethod": "ONLINE",
+      "expiresAt": "2026-03-22T12:31:00.000Z",
+      "secondsRemaining": 28
+    }
+  ]
+}
+```
+
+---
+
+### 1.2 Get Booking Request by ID
+
+`GET /v1/bookingRequest/:id`
+
+Retrieves detailed route coordinates, fare breakdowns, and passenger notes for an individual dispatch offer.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Booking request UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver booking request fetched successfully.",
+  "data": {
+    "id": "brq_991820aabb",
+    "bookingId": "BK-100492",
+    "status": "SENT",
+    "pickupLocation": {
+      "address": "Terminal 3, IGI Airport, New Delhi",
+      "lat": 28.5562,
+      "lng": 77.1000
+    },
+    "dropLocation": {
+      "address": "Cyber City, Gurugram, Haryana",
+      "lat": 28.4950,
+      "lng": 77.0895
+    },
+    "estimatedFare": 320.00,
+    "paymentMethod": "ONLINE",
+    "passengerName": "Aditi R."
+  }
+}
+```
+
+---
+
+### 1.3 Accept Incoming Booking Request
+
+`POST /v1/bookingRequest/:id/accept`
+
+Accepts an incoming dispatch invitation. Immediately assigns the booking to the driver and initiates the pickup route.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Target booking request UUID. |
+
+#### Request Body (`application/json`)
+
+This endpoint takes an empty object `{}`.
+
+#### Business Logic
+- **Driver Shift State:** Requires `driver.isOnline === true` and `driver.isAvailable === true`.
+- **Cash Ride Balance Check:** If booking payment mode is `CASH`, checks driver wallet balance against `payment.cash_min_wallet_balance` platform setting. If wallet balance is insufficient for platform commission recovery, rejects with `"Insufficient wallet balance to accept cash ride."`.
+- Inside `prisma.$transaction`:
+  - Validates request is not expired and booking is in `SEARCHING` or `SCHEDULED` status.
+  - Updates `BookingRequest.status = 'ACCEPTED'`.
+  - Sets `Booking.driverId = driverId`, `Booking.vehicleId = driver.vehicleId`, and transitions `Booking.status = 'ACCEPTED'`.
+  - Marks other drivers' outstanding requests for this booking as `EXPIRED`.
+  - Sets `DriverProfile.isAvailable = false`.
+- Dispatches real-time socket notifications (`driver.booking.assigned`, `booking.driver_assigned`) and sends passenger push alerts.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking request accepted successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "displayId": "BK-100492",
+    "status": "ACCEPTED",
+    "passenger": {
+      "name": "Aditi Rao",
+      "phoneNumber": "+919876543210"
+    },
+    "pickup": {
+      "address": "Terminal 3, IGI Airport, New Delhi",
+      "lat": 28.5562,
+      "lng": 77.1000
+    },
+    "drop": {
+      "address": "Cyber City, Gurugram, Haryana",
+      "lat": 28.4950,
+      "lng": 77.0895
+    },
+    "fare": 320.00,
+    "paymentMethod": "ONLINE"
+  }
+}
+```
+
+---
+
+### 1.4 Reject Incoming Booking Request
+
+`POST /v1/bookingRequest/:id/reject`
+
+Declines an incoming dispatch invitation. Triggers immediate re-dispatch to the next closest online driver.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Target booking request UUID. |
+
+#### Request Body (`application/json`)
+
+This endpoint takes an optional rejection reason or empty object `{}`.
+
+#### Business Logic
+- Updates `BookingRequest.status = 'REJECTED'`.
+- Automatically triggers `dispatchBookingToDrivers()` to find the next nearest driver in the radar geofence.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking request rejected successfully.",
+  "data": {
+    "bookingRequestId": "brq_991820aabb",
+    "status": "REJECTED"
+  }
+}
+```
+
+---
+
+## 2. Active Trip Execution & Lifecycle APIs (`/v1/driverBooking`)
+
+### 2.1 Get Driver Active In-Progress Booking
+
+`GET /v1/driverBooking/active`
+
+Retrieves the driver's currently assigned active trip (`ACCEPTED`, `ARRIVED`, `IN_PROGRESS`, or `RETURN_IN_PROGRESS`).
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Active driver booking fetched successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "displayId": "BK-100492",
+    "status": "ACCEPTED",
+    "bookingType": "LOCAL",
+    "pickupAddress": "Terminal 3, IGI Airport, New Delhi",
+    "dropAddress": "Cyber City, Gurugram, Haryana",
+    "passenger": {
+      "name": "Aditi Rao",
+      "phoneNo": "+919876543210",
+      "rating": 4.9
+    },
+    "fare": 320.00,
+    "paymentMethod": "ONLINE"
+  }
+}
+```
+
+---
+
+### 2.2 Mark Driver Arrived at Pickup Location
+
+`POST /v1/driverBooking/:bookingId/arrived`
+
+Notifies the platform and passenger that the driver has arrived at the pickup pin.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target booking UUID or display ID. |
+
+#### Request Body (`application/json`)
+
+This endpoint takes an empty object `{}`.
+
+#### Business Logic
+- Verifies `booking.status === 'ACCEPTED'`.
+- Transitions `booking.status = 'ARRIVED'` and sets `arrivedAt = now()`.
+- Dispatches realtime socket event `booking.driver_arrived` and sends push notification to rider.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver marked arrived successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "status": "ARRIVED",
+    "arrivedAt": "2026-03-22T12:35:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.3 Start Trip with Passenger OTP Verification
+
+`POST /v1/driverBooking/:bookingId/verify-otp`
+
+Validates the passenger's 4-digit ride start OTP, transitions booking to `IN_PROGRESS`, and starts ride metering. *(Note: `/v1/driverBooking/:bookingId/start` is a backward-compatible alias).*
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target booking UUID or display ID. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "rideOtp": "4812"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `rideOtp` | `string` | **Required** | 4-digit numeric ride security OTP provided by passenger. |
+
+#### Business Logic
+- Requires `booking.status === 'ARRIVED'`.
+- Validates that `rideOtp` matches the booking's generated OTP. Rejects with `"Invalid ride OTP."` if mismatch.
+- Transitions status to `IN_PROGRESS` and sets `tripStartedAt = now()`.
+- Dispatches realtime socket event `booking.trip_started`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Ride started successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "status": "IN_PROGRESS",
+    "tripStartedAt": "2026-03-22T12:38:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.4 Start Return Leg (Round-Trip Outstation Bookings)
+
+`POST /v1/driverBooking/:bookingId/start-return`
+
+For round-trip outstation journeys, transitions the ride into the return transit leg.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target outstation booking UUID. |
+
+#### Request Body (`application/json`)
+
+This endpoint takes an empty object `{}`.
+
+#### Business Logic
+- Verifies that booking service type is `OUTSTATION` and `tripMode === 'ROUND_TRIP'`.
+- Transitions `booking.status = 'RETURN_IN_PROGRESS'`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Return trip started successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "status": "RETURN_IN_PROGRESS"
+  }
+}
+```
+
+---
+
+### 2.5 Mark Passenger No-Show
+
+`POST /v1/driverBooking/:bookingId/no-show`
+
+Cancels a ride if the passenger fails to board within the mandated waiting time window after driver arrival.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target booking UUID. |
+
+#### Request Body (`application/json`)
+
+This endpoint takes an empty object `{}`.
+
+#### Business Logic
+- Validates `booking.status === 'ARRIVED'`.
+- Transitions status to `CANCELED`, sets `cancellationReason = 'passenger_no_show'`, and `canceledBy = 'DRIVER'`.
+- Frees driver availability (`DriverProfile.isAvailable = true`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking cancelled due to passenger no-show.",
+  "data": {
+    "bookingId": "BK-100492",
+    "status": "CANCELED",
+    "cancellationReason": "passenger_no_show"
+  }
+}
+```
+
+---
+
+### 2.6 Complete Trip & Calculate Final Fare
+
+`POST /v1/driverBooking/:bookingId/complete`
+
+Completes the trip upon reaching the destination, finalizes fare metering, releases the driver back into available fleet radar, and evaluates referral milestones.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target booking UUID. |
+
+#### Request Body (`application/json`)
+
+This endpoint takes an empty object `{}` or optional extra surcharge tolls.
+
+#### Business Logic
+- Requires `booking.status IN ['IN_PROGRESS', 'RETURN_IN_PROGRESS']`.
+- Inside `prisma.$transaction`:
+  - Updates `booking.status = 'COMPLETED'` and records `completedAt = now()`.
+  - Sets `DriverProfile.isAvailable = true`.
+  - Applies driver referral milestones and award coins.
+  - Applies rider referral milestones.
+- Appends timeline event `TRIP_COMPLETED` and emits socket `booking.completed`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Trip completed successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "status": "COMPLETED",
+    "finalFare": 320.00,
+    "completedAt": "2026-03-22T13:05:00.000Z",
+    "paymentMethod": "ONLINE",
+    "paymentStatus": "PAID"
+  }
+}
+```
+
+---
+
+### 2.7 Confirm Cash Payment Collection
+
+`POST /v1/driverBooking/:bookingId/cash-collect`
+
+Confirms physical cash collection from the passenger for completed cash trips.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Completed booking UUID. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "paymentTransactionId": "CASH-REC-991823"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `paymentTransactionId` | `string` | Optional | Cash transaction receipt reference number. |
+
+#### Business Logic
+- Requires `booking.paymentMethod === 'CASH'` and `booking.status === 'COMPLETED'`.
+- Sets `booking.cashCollectionStatus = 'SETTLED'` and `booking.paymentStatus = 'PAID'`.
+- Deducts merchant platform commission from the driver's wallet balance.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Cash collected successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "cashCollectionStatus": "SETTLED",
+    "paymentStatus": "PAID"
+  }
+}
+```
+
+---
+
+### 2.8 Cancel Accepted Booking
+
+`POST /v1/driverBooking/:bookingId/cancel`
+
+Cancels an accepted booking with an official reason code. Immediately triggers automated redispatch to keep the customer unstranded.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Target booking UUID. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "reason": "vehicle_breakdown",
+  "note": "Flat tyre on highway."
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Allowed Values / Constraints | Description |
+|---|---|---|---|---|
+| `reason` | `string` | **Required** | `vehicle_breakdown`, `emergency`, `passenger_denied_fare`, `traffic_heavy`, `other` | Cancellation classification code. |
+| `note` | `string` | Optional | Required if `reason === 'other'` | Descriptive reason note. |
+
+#### Business Logic
+- Verifies `booking.status IN ['ACCEPTED', 'SCHEDULED_CONFIRMED', 'ARRIVED']`.
+- Inside `prisma.$transaction`:
+  - Resets booking status back to `SEARCHING` (or `SCHEDULED`).
+  - Unassigns `driverId = null` and `vehicleId = null`.
+  - Frees driver availability (`DriverProfile.isAvailable = true`).
+- Proactively triggers `dispatchBookingToDrivers()` to redispatch the ride to nearby drivers.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver booking cancelled successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "driverCancelled": true,
+    "redispatchTriggered": true,
+    "cancellation": {
+      "cancelledBy": "DRIVER",
+      "reason": "vehicle_breakdown",
+      "note": "Flat tyre on highway."
+    }
+  }
+}
+```
+
+---
+
+## 3. Booking History & Catalogs (`/v1/driverBooking`)
+
+### 3.1 Get Driver Trip History
+
+`GET /v1/driverBooking/history`
+
+Retrieves a paginated list of all rides completed or cancelled by the driver.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `20` | Items per page. |
+| `status` | `string` | Optional | None | Filter by `COMPLETED` or `CANCELED`. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver booking history fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "bookingId": "BK-100492",
+        "displayId": "BK-100492",
+        "status": "COMPLETED",
+        "fare": 320.00,
+        "pickupAddress": "Terminal 3, IGI Airport, New Delhi",
+        "dropAddress": "Cyber City, Gurugram, Haryana",
+        "completedAt": "2026-03-21T12:45:00.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 342,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 18
+    }
+  }
+}
+```
+
+---
+
+### 3.2 Get Scheduled Future Trips
+
+`GET /v1/driverBooking/scheduled`
+
+Retrieves future pre-booked rides assigned to the driver.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Scheduled bookings fetched successfully.",
+  "data": [
+    {
+      "bookingId": "BK-SCH-8812",
+      "displayId": "BK-SCH-8812",
+      "scheduledAt": "2026-03-23T06:00:00.000Z",
+      "pickupAddress": "Vasant Kunj Sector C, New Delhi",
+      "dropAddress": "Terminal 3, IGI Airport, New Delhi",
+      "estimatedFare": 450.00
+    }
+  ]
+}
+```
+
+---
+
+### 3.3 Get Driver Cancellation Reasons Catalog
+
+`GET /v1/driverBooking/cancellation-reasons`
+
+Retrieves the official merchant-configured list of allowed cancellation reasons for the driver app dropdown.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Cancellation reasons fetched successfully.",
+  "data": [
+    {
+      "code": "vehicle_breakdown",
+      "label": "Vehicle breakdown or mechanical issue"
+    },
+    {
+      "code": "emergency",
+      "label": "Personal emergency"
+    },
+    {
+      "code": "passenger_denied_fare",
+      "label": "Passenger refused metered fare / luggage policy"
+    },
+    {
+      "code": "traffic_heavy",
+      "label": "Road blockage / excessive congestion"
+    },
+    {
+      "code": "other",
+      "label": "Other (requires note)"
+    }
+  ]
+}
+```
+
+---
+
+### 3.4 Get Driver Booking Details by ID
+
+`GET /v1/driverBooking/:bookingId`
+
+Retrieves full booking specifications, navigation coordinates, passenger phone, and fare itemization for an assigned ride.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Booking UUID or display ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver booking details fetched successfully.",
+  "data": {
+    "bookingId": "BK-100492",
+    "displayId": "BK-100492",
+    "status": "COMPLETED",
+    "serviceType": "LOCAL",
+    "fare": 320.00,
+    "pickup": {
+      "address": "Terminal 3, IGI Airport, New Delhi",
+      "lat": 28.5562,
+      "lng": 77.1000
+    },
+    "drop": {
+      "address": "Cyber City, Gurugram, Haryana",
+      "lat": 28.4950,
+      "lng": 77.0895
+    },
+    "passenger": {
+      "name": "Aditi Rao",
+      "phoneNumber": "+919876543210"
+    },
+    "createdAt": "2026-03-22T12:00:00.000Z",
+    "completedAt": "2026-03-22T12:45:00.000Z"
+  }
+}
+```

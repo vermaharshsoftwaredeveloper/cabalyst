@@ -1,0 +1,256 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Info Pages" />
+
+# Merchant Dynamic Info Pages Engine
+
+The **Merchant Info Pages Module** allows merchant administrators to author and publish custom standalone webview pages directly embedded inside passenger and driver mobile applications (such as safety manuals, corporate policies, luggage allowances, and airport pickup guides).
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/infoPage` are secured by enterprise security middlewares:
+- `authMiddleware`: Validates merchant JWT bearer authorization header and extracts `req.user`.
+- `requireActiveAccount()`: Verifies tenant account is active and in good standing.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts access to authorized operational staff.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to maintain strict multi-tenant boundary isolation.
+- `requireMerchantWebAccess()`: Verifies SaaS subscription tier permits access to the Web Portal.
+
+---
+
+## 1. Custom Info Pages APIs
+
+### 1.1 Create Custom Info Page
+
+`POST /v1/merchant/infoPage/add`
+
+Provisions a new custom informational page accessible via mobile app webviews and deep links.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Trimmed, non-empty | Page display title. |
+| `slug` | `string` | **Required** | Trimmed, non-empty, unique within merchant | URL path slug (e.g. `luggage-policy`). |
+| `content` | `string` | **Required** | Trimmed, non-empty string or HTML | Full page body or rich text markup. |
+| `isPublished` | `boolean` | Optional | Default `true` | Visibility flag for mobile applications. |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Luggage & Excess Baggage Guidelines",
+  "slug": "luggage-policy",
+  "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags. Oversized sporting gear requires an SUV booking.</p>",
+  "isPublished": true
+}
+```
+
+#### Business Logic
+- Validates required fields (`title`, `slug`, `content`). Returns `400 Bad Request` if missing.
+- Verifies that `slug` is unique within this `merchantId`. If duplicate, returns `400 Bad Request` (`"Info page with this slug already exists"`).
+- Inserts row into `MerchantInfoPage`.
+- Writes an audit entry (`CREATE_INFO_PAGE`).
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Info page added successfully",
+  "data": {
+    "item": {
+      "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+      "merchantId": "mer_491823aabbcc",
+      "title": "Luggage & Excess Baggage Guidelines",
+      "slug": "luggage-policy",
+      "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags. Oversized sporting gear requires an SUV booking.</p>",
+      "isPublished": true,
+      "createdAt": "2026-03-01T12:40:00.000Z",
+      "updatedAt": "2026-03-01T12:40:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.2 List All Custom Info Pages
+
+`GET /v1/merchant/infoPage/all`
+
+Retrieves a paginated catalog of custom informational pages created under this merchant.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page index. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Records per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive filter matching `title` or `slug`. |
+| `isPublished` | `boolean` | Optional | None | `true`, `false` | Filter by publication status. |
+
+#### Business Logic
+- Scopes lookup strictly to `merchantId`.
+- Orders records descending by `createdAt`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Info pages fetched successfully",
+  "data": {
+    "rows": [
+      {
+        "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+        "merchantId": "mer_491823aabbcc",
+        "title": "Luggage & Excess Baggage Guidelines",
+        "slug": "luggage-policy",
+        "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags.</p>",
+        "isPublished": true,
+        "createdAt": "2026-03-01T12:40:00.000Z",
+        "updatedAt": "2026-03-01T12:40:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 1,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Get Info Page by ID
+
+`GET /v1/merchant/infoPage/get/:id`
+
+Retrieves the complete title, slug, publication status, and HTML markup of a single custom informational page.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | UUID string | Unique identifier of the info page. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Verifies record exists under caller's `merchantId`. Returns `400 Bad Request` with `"Info page not found"` if missing.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Info page fetched successfully",
+  "data": {
+    "item": {
+      "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+      "merchantId": "mer_491823aabbcc",
+      "title": "Luggage & Excess Baggage Guidelines",
+      "slug": "luggage-policy",
+      "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags.</p>",
+      "isPublished": true,
+      "createdAt": "2026-03-01T12:40:00.000Z",
+      "updatedAt": "2026-03-01T12:40:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.4 Update Info Page
+
+`POST /v1/merchant/infoPage/update`
+
+Updates an existing info page's title, slug, content body, or published visibility status.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid UUID (or `infoPageId`) | Identifier of the info page to update. |
+| `title` | `string` | Optional | Non-empty string | Updated page title. |
+| `slug` | `string` | Optional | Non-empty, unique within merchant | Updated URL route slug. |
+| `content` | `string` | Optional | Non-empty HTML string | Updated body content. |
+| `isPublished` | `boolean` | Optional | `true` or `false` | Visibility state. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+  "title": "Luggage & Excess Baggage Guidelines (2026 Revision)",
+  "slug": "luggage-policy-2026",
+  "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags. Bicycles and oversized sporting gear require an SUV booking.</p>",
+  "isPublished": true
+}
+```
+
+#### Business Logic
+- Confirms page exists under `merchantId`.
+- If `slug` is modified, checks that no other page under this tenant already uses the new slug.
+- Updates database row and writes an audit log (`UPDATE_INFO_PAGE`) capturing old and new configurations.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Info page updated successfully",
+  "data": {
+    "item": {
+      "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+      "merchantId": "mer_491823aabbcc",
+      "title": "Luggage & Excess Baggage Guidelines (2026 Revision)",
+      "slug": "luggage-policy-2026",
+      "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags. Bicycles and oversized sporting gear require an SUV booking.</p>",
+      "isPublished": true,
+      "createdAt": "2026-03-01T12:40:00.000Z",
+      "updatedAt": "2026-03-01T12:55:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.5 Delete Info Page
+
+`DELETE /v1/merchant/infoPage/delete/:id`
+
+Permanently deletes a custom informational webview page.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | UUID string | Identifier of the info page to delete. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no query parameters and no request body.
+
+#### Business Logic
+- Confirms page exists under `merchantId`. Returns `400 Bad Request` (`"Info page not found"`) if missing.
+- Deletes row from `MerchantInfoPage`.
+- Logs audit entry (`DELETE_INFO_PAGE`) with the deleted record in `oldValue`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Info page deleted successfully",
+  "data": {}
+}
+```

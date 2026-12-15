@@ -1,0 +1,127 @@
+=== RIDESWIFT MERCHANT REPORTS API CONTRACT ===
+
+This document lists the query parameters, filters, pagination, and response payload structures for the Promocode, Drivers, and Cancelled report APIs.
+
+--------------------------------------------------------------------------------
+1. PROMOCODE REPORT API
+--------------------------------------------------------------------------------
+Endpoint: GET /v1/merchant/reports/promocodes
+
+Query Parameters:
+- page (number, optional, default: 1)       : Current page number
+- limit (number, optional, default: 10)     : Records per page
+- search (string, optional)                  : Search term matching code name or title
+- startDate (ISO date string, optional)      : Filters by code creation date (gte)
+- endDate (ISO date string, optional)        : Filters by code creation date (lte)
+- status (string, optional, values: 'ACTIVE'|'INACTIVE'|'ALL', default: 'ALL'): Filter by promocode status
+- discountType (string, optional, values: 'FIXED'|'PERCENTAGE'|'ALL', default: 'ALL'): Filter by discount type
+- cityId (string, optional, default: 'ALL') : Filter by City UUID scope
+
+Response Format:
+{
+  "status": true,
+  "message": "Promocode report fetched successfully",
+  "data": {
+    "promocodes": [
+      {
+        "code": "WELCOME50",
+        "title": "Welcome Offer",
+        "used": 342,
+        "discountGiven": 4275,
+        "status": "ACTIVE",
+        "expiryDate": "2026-12-31T23:59:59.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 1,
+      "page": 1,
+      "limit": 10,
+      "pages": 1
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+2. DRIVERS REPORT API
+--------------------------------------------------------------------------------
+Endpoint: GET /v1/merchant/reports/drivers
+
+Query Parameters:
+- page (number, optional, default: 1)       : Current page number
+- limit (number, optional, default: 10)     : Records per page
+- search (string, optional)                  : Search term matching first name, last name, driverId, vehicle registrationNumber
+- startDate (ISO date string, optional)      : Filters metrics and driver creation date (gte)
+- endDate (ISO date string, optional)        : Filters metrics and driver creation date (lte)
+- status (string, optional, values: 'ONLINE'|'OFFLINE'|'BLOCKED'|'ALL', default: 'ALL'): Filter by driver status
+- cityId (string, optional, default: 'ALL') : Filter by City UUID
+- gender (string, optional, values: 'MALE'|'FEMALE'|'OTHER'|'ALL', default: 'ALL'): Filter by gender
+- isAvailable (string/boolean, optional, values: 'true'|'false'|'ALL', default: 'ALL'): Filter by availability
+- onboardingStatus (string, optional, values: 'PERSONAL'|'DOCUMENT'|'VEHICLE'|'COMPLETED'|'ALL', default: 'ALL'): Onboarding status stage
+
+Response Format:
+{
+  "status": true,
+  "message": "Drivers report fetched successfully",
+  "data": {
+    "drivers": [
+      {
+        "driverId": "drv-1",
+        "name": "James Wilson",
+        "totalRides": 342,
+        "completedRides": 330,
+        "cancelledRides": 12,
+        "grossEarnings": 12450,
+        "commission": -2490,
+        "status": "ONLINE"
+      }
+    ],
+    "pagination": {
+      "total": 1,
+      "page": 1,
+      "limit": 10,
+      "pages": 1
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+3. CANCELLED REPORT API
+--------------------------------------------------------------------------------
+Endpoint: GET /v1/merchant/reports/cancelled
+
+Query Parameters:
+- page (number, optional, default: 1)       : Current page number
+- limit (number, optional, default: 20)     : Records per page
+- search (string, optional)                  : Search term matching bookingId, displayId, cancellationReason, pickupAddress, driver name, passenger name
+- startDate (ISO date string, optional)      : Filters by cancellation date (gte)
+- endDate (ISO date string, optional)        : Filters by cancellation date (lte)
+- cancelledBy (string, optional, values: 'PASSENGER'|'DRIVER'|'ALL', default: 'ALL'): Who cancelled the ride
+- bookingType (string, optional, values: 'NORMAL'|'OUTSTATION'|'AIRPORT'|'RENTAL'|'PARCEL'|'ALL', default: 'ALL'): Type of booking
+- vehicleCategoryId (string, optional, default: 'ALL'): Filter by Vehicle Category UUID
+- paymentMethod (string, optional, values: 'CASH'|'ONLINE'|'WALLET'|'ALL', default: 'ALL'): Filter by payment method
+- tripSource (string, optional, values: 'APP'|'WEB'|'ALL', default: 'ALL'): Filter by booking source
+
+Response Format:
+{
+  "status": true,
+  "message": "Cancelled rides report fetched successfully",
+  "data": {
+    "cancellations": [
+      {
+        "bookingId": "BK-1001",
+        "driver": "James Wilson",
+        "passenger": "David Miller",
+        "cancelledBy": "PASSENGER",
+        "reason": "Change of plans",
+        "cancelledAt": "2026-02-28T14:22:00.000Z",
+        "bookingType": "NORMAL"
+      }
+    ],
+    "pagination": {
+      "total": 1,
+      "page": 1,
+      "limit": 20,
+      "pages": 1
+    }
+  }
+}

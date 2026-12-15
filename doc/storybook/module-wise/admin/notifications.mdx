@@ -1,0 +1,82 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/Notifications" />
+
+# Notifications
+
+## Purpose
+
+The **Notifications** module provides the SaaS Super Admin with broadcast messaging and push notification capabilities. Admins use this channel to deliver critical system announcements, platform maintenance alerts, subscription billing reminders, and operational updates directly to merchant tenant owners and internal administrative staff.
+
+## Scope
+
+- **Targeted Audience Channels:** Broadcast to either all merchant operators (`MERCHANTS`) or internal system administrators (`ADMIN_STAFF`).
+- **Notification Types:** Categorized notifications by purpose (`SYSTEM`, `BILLING`, `PAYMENT`).
+- **Instant vs Scheduled Delivery:** Send push notifications immediately or schedule automated deliveries for future maintenance windows.
+- **Outbox & Campaign History:** Monitor delivery status (`DRAFT`, `SCHEDULED`, `PROCESSING`, `SENT`, `FAILED`, `CANCELLED`).
+- **Firebase Push Integration:** Dispatches push payloads to devices via Firebase Cloud Messaging (FCM).
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/admin/notification/pushNotification.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/notification/pushNotification.routes.js)
+- **Controller:** [`src/api/v1/controller/admin/notification/pushNotification.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/notification/pushNotification.controller.js)
+- **Helper:** [`src/api/v1/helper/admin/notification/pushNotification.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/notification/pushNotification.helper.js)
+- **Firebase Service:** [`src/api/v1/config/firebase.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/config/firebase.js)
+- **RBAC Module:** [`src/api/v1/constants/rbac.constant.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/constants/rbac.constant.js) (`rbacModules.NOTIFICATIONS`)
+
+## API Endpoints
+
+### 1. Send Instant Broadcast Notification
+- **Method:** `POST`
+- **Path:** `/v1/notification/send`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+- **Request Body:**
+```json
+{
+  "title": "Scheduled Platform Maintenance",
+  "message": "The SaaS portal will undergo scheduled database maintenance on Sunday at 02:00 AM UTC for 30 minutes.",
+  "audienceType": "MERCHANTS",
+  "type": "SYSTEM",
+  "channel": "PUSH"
+}
+```
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Notification sent successfully.",
+  "data": {
+    "campaignId": "cm2camp001",
+    "title": "Scheduled Platform Maintenance",
+    "audienceType": "MERCHANTS",
+    "deliveredTokens": 48,
+    "status": "SENT",
+    "sentAt": "2026-09-18T12:00:00.000Z"
+  }
+}
+```
+
+### 2. Schedule Future Notification
+- **Method:** `POST`
+- **Path:** `/v1/notification/schedule`
+- **Request Body:**
+```json
+{
+  "title": "End of Month Billing Reminder",
+  "message": "Monthly SaaS subscription invoices have been generated. Please review your pending invoices.",
+  "audienceType": "MERCHANTS",
+  "type": "BILLING",
+  "scheduledAt": "2026-09-30T09:00:00.000Z"
+}
+```
+
+### 3. Campaign Management Endpoints
+- `GET /v1/notification/all` — List all sent, scheduled, and draft notification campaigns.
+- `PATCH /v1/notification/update/:id` — Update text or rescheduled time for a scheduled campaign.
+- `DELETE /v1/notification/delete/:id` — Cancel and delete a pending notification campaign.
+
+## UI Panel Representation
+
+- **Notification Composer Form:** Select Audience (`All Merchants`, `Admin Staff`), Category Selector (`System`, `Billing`, `Payment`), Title & Message inputs, Delivery Option Toggle (`Send Now` vs `Schedule Date/Time`).
+- **Campaigns History Table:** Notification Title, Target Audience Tag, Category Badge, Delivery Time, Status Pill (`SENT`, `SCHEDULED`, `FAILED`), and Action Buttons (`Edit`, `Cancel`).

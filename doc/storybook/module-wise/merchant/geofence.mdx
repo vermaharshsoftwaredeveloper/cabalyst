@@ -1,0 +1,451 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Geofence" />
+
+# Merchant Geofence & Service Zones Management
+
+The **Geofence & Service Zones Module** provides spatial geographic boundaries and polygon mapping powered by PostGIS. Merchants define service territories, restricted no-go zones, and high-demand surge pricing perimeters to govern where drivers can operate and where ride requests are accepted.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/zones` are guarded by enterprise security middlewares:
+- `authMiddleware`: Validates JWT token from bearer authorization header.
+- `requireActiveAccount()`: Validates merchant account is active.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts access to administrative roles.
+- `resolveMerchantContext({ requireContext: true })`: Resolves `req.merchantId` and enforces multi-tenant boundary isolation.
+- `requireMerchantWebAccess()`: Verifies SaaS subscription tier permits access to the Web Portal.
+- `requireMerchantOperation('VEHICLE_MANAGEMENT', 'create' | 'read' | 'update' | 'delete')`: Validates granular RBAC permissions on vehicle and territory assets.
+
+---
+
+## 1. Create Geofence Zone
+
+`POST /v1/merchant/zones/create`
+
+Creates a new PostGIS polygon geofence boundary. Automatically validates polygon closure, converts lat/lng vertex arrays to WKT format, and evaluates surface area in square kilometers (`areaSqKm`).
+
+### PostGIS Spatial Mechanics
+
+1. **Closure Validation**: Evaluates the vertex array. If the closing vertex (`pts[pts.length - 1]`) does not match the origin vertex (`pts[0]`), the API automatically appends the origin coordinate to ensure a closed linear ring.
+2. **WKT Serialization**: Converts coordinates to `POLYGON((lng1 lat1, lng2 lat2, ...))`. Note that spatial GIS standards require Longitude before Latitude (`X Y` format).
+3. **Surface Area Computation**: Executes PostGIS query `(ST_Area(ST_GeomFromText(polygonString, 4326)::geography) / 1000000)` to accurately calculate spherical surface area in square kilometers (`sq_km`).
+4. **Spatial Indexing**: Saves polygon in `admin_geo_fence_zones` as spatial geometry with SRID 4326.
+
+---
+
+### Multi-Variant Breakdown (Rule 10 Mandate)
+
+---
+
+### Variant A: `OPERATIONAL` Service Zone
+
+Standard service territory where passenger ride bookings can be dispatched and completed by active drivers.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `name` | `string` | **Required** | Non-empty string | Human-readable name for the service territory. |
+| `type` | `string` | **Required** | Must be `"OPERATIONAL"` | Standard dispatchable zone. |
+| `notes` | `string` | Optional | String | Operational details or team guidelines. |
+| `coordinates` | `array` | **Required** | Array of `{ lat: number, lng: number }`, Min: `3` vertices | Closed polygon boundary vertices. |
+
+#### Request Body Preview
+
+```json
+{
+  "name": "Central Delhi Metro Operational Zone",
+  "type": "OPERATIONAL",
+  "notes": "Primary high-density ride dispatch territory covering Connaught Place and Central Secretariat",
+  "coordinates": [
+    { "lat": 28.6328, "lng": 77.2197 },
+    { "lat": 28.6448, "lng": 77.2167 },
+    { "lat": 28.6418, "lng": 77.2347 },
+    { "lat": 28.6278, "lng": 77.2327 }
+  ]
+}
+```
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Geofence zone created successfully",
+  "data": {
+    "areaSqKm": 3.42,
+    "zone": {
+      "id": "zone_oper_881920",
+      "merchantId": "mer_491823",
+      "name": "Central Delhi Metro Operational Zone",
+      "type": "OPERATIONAL",
+      "isActive": true,
+      "createdAt": "2026-03-01T10:15:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### Variant B: `RESTRICTED` Red-Zone
+
+Blocked territory where passenger pickups and drop-offs are prohibited due to local municipal laws, pedestrian plazas, or security boundaries.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `name` | `string` | **Required** | Non-empty string | Name of restricted perimeter. |
+| `type` | `string` | **Required** | Must be `"RESTRICTED"` | Red-zone boundary where dispatch is blocked. |
+| `notes` | `string` | Optional | String | Legal reasoning or municipal restriction code. |
+| `coordinates` | `array` | **Required** | Array of `{ lat: number, lng: number }`, Min: `3` vertices | Polygon vertices. |
+
+#### Request Body Preview
+
+```json
+{
+  "name": "India Gate High Security Pedestrian Perimeter",
+  "type": "RESTRICTED",
+  "notes": "No vehicular boarding allowed as per Delhi Traffic Police directive",
+  "coordinates": [
+    { "lat": 28.6143, "lng": 77.2285 },
+    { "lat": 28.6173, "lng": 77.2285 },
+    { "lat": 28.6173, "lng": 77.2325 },
+    { "lat": 28.6143, "lng": 77.2325 }
+  ]
+}
+```
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Geofence zone created successfully",
+  "data": {
+    "areaSqKm": 0.85,
+    "zone": {
+      "id": "zone_restr_991821",
+      "merchantId": "mer_491823",
+      "name": "India Gate High Security Pedestrian Perimeter",
+      "type": "RESTRICTED",
+      "isActive": true,
+      "createdAt": "2026-03-01T10:20:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### Variant C: `SURGE` Geofence Zone
+
+Perimeter designated for dynamic multiplier fare surges during peak hours, festivals, or adverse weather conditions.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `name` | `string` | **Required** | Non-empty string | Name of surge pricing territory. |
+| `type` | `string` | **Required** | Must be `"SURGE"` | Surge pricing perimeter. |
+| `notes` | `string` | Optional | String | Active surge multiplier notes. |
+| `coordinates` | `array` | **Required** | Array of `{ lat: number, lng: number }`, Min: `3` vertices | Polygon boundary vertices. |
+
+#### Request Body Preview
+
+```json
+{
+  "name": "IGI Terminal 3 Airport Surge Perimeter",
+  "type": "SURGE",
+  "notes": "1.5x Dynamic surge perimeter active during international flight arrival windows (23:00 - 04:00)",
+  "coordinates": [
+    { "lat": 28.5562, "lng": 77.0855 },
+    { "lat": 28.5662, "lng": 77.0855 },
+    { "lat": 28.5662, "lng": 77.1055 },
+    { "lat": 28.5562, "lng": 77.1055 }
+  ]
+}
+```
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Geofence zone created successfully",
+  "data": {
+    "areaSqKm": 4.12,
+    "zone": {
+      "id": "zone_surge_119283",
+      "merchantId": "mer_491823",
+      "name": "IGI Terminal 3 Airport Surge Perimeter",
+      "type": "SURGE",
+      "isActive": true,
+      "createdAt": "2026-03-01T10:25:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+## 2. Get Geofence Zones List
+
+`GET /v1/merchant/zones/list`
+
+Retrieves a paginated list of geofence zones, including aggregate KPI counters and GeoJSON geometry for frontend map rendering.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Number of zones per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive search on zone `name`. |
+
+### Business Logic
+
+1. Queries `admin_geo_fence_zones` filtered strictly by `merchantId`.
+2. Computes summary counters:
+   - `totalZones`: Total count of zones defined by this tenant.
+   - `activeZones`: Zones with `is_active = true`.
+   - `inactiveZones`: Zones with `is_active = false`.
+3. Converts PostGIS binary geometry directly into GeoJSON format using `ST_AsGeoJSON(boundary)::json`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Geofence zones list fetched successfully",
+  "data": {
+    "summary": {
+      "totalZones": 12,
+      "activeZones": 10,
+      "inactiveZones": 2
+    },
+    "records": [
+      {
+        "id": "zone_oper_881920",
+        "merchantId": "mer_491823",
+        "name": "Central Delhi Metro Operational Zone",
+        "type": "OPERATIONAL",
+        "isActive": true,
+        "notes": "Primary high-density ride dispatch territory",
+        "coordinates": [
+          { "lat": 28.6328, "lng": 77.2197 },
+          { "lat": 28.6448, "lng": 77.2167 },
+          { "lat": 28.6418, "lng": 77.2347 },
+          { "lat": 28.6278, "lng": 77.2327 },
+          { "lat": 28.6328, "lng": 77.2197 }
+        ],
+        "createdAt": "2026-03-01T10:15:00.000Z",
+        "geojson": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [77.2197, 28.6328],
+              [77.2167, 28.6448],
+              [77.2347, 28.6418],
+              [77.2327, 28.6278],
+              [77.2197, 28.6328]
+            ]
+          ]
+        }
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 12,
+      "totalPages": 2
+    }
+  }
+}
+```
+
+---
+
+## 3. Check Point in Geofence Zone
+
+`GET /v1/merchant/zones/check-point`
+
+Performs high-speed spatial point-in-polygon containment testing to determine whether a passenger pickup, drop, or driver GPS ping falls inside an active geofence zone.
+
+### Query Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `lat` | `number` | **Required** | Latitude coordinate (e.g. `28.6340`). |
+| `lng` | `number` | **Required** | Longitude coordinate (e.g. `77.2210`). |
+
+### Business Logic & Spatial Containment
+
+Executes PostGIS SQL query:
+```sql
+SELECT id, name, type
+FROM "admin_geo_fence_zones"
+WHERE "merchant_id" = $merchantId AND "is_active" = true
+  AND ST_Contains(boundary, ST_SetSRID(ST_Point($lng, $lat), 4326));
+```
+
+#### Response Preview (`200 OK - Point Inside Zone`)
+
+```json
+{
+  "status": true,
+  "message": "Point containment checked successfully",
+  "data": {
+    "isInside": true,
+    "zones": [
+      {
+        "id": "zone_oper_881920",
+        "name": "Central Delhi Metro Operational Zone",
+        "type": "OPERATIONAL"
+      }
+    ]
+  }
+}
+```
+
+#### Response Preview (`200 OK - Point Outside All Zones`)
+
+```json
+{
+  "status": true,
+  "message": "Point containment checked successfully",
+  "data": {
+    "isInside": false,
+    "zones": []
+  }
+}
+```
+
+---
+
+## 4. Get Geofence Zone Details
+
+`GET /v1/merchant/zones/details/:id`
+
+Retrieves single zone boundary coordinates and GeoJSON polygon representation.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Unique geofence zone UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Geofence zone details fetched successfully",
+  "data": {
+    "id": "zone_oper_881920",
+    "merchantId": "mer_491823",
+    "name": "Central Delhi Metro Operational Zone",
+    "type": "OPERATIONAL",
+    "isActive": true,
+    "notes": "Primary high-density ride dispatch territory",
+    "coordinates": [
+      { "lat": 28.6328, "lng": 77.2197 },
+      { "lat": 28.6448, "lng": 77.2167 },
+      { "lat": 28.6418, "lng": 77.2347 },
+      { "lat": 28.6278, "lng": 77.2327 },
+      { "lat": 28.6328, "lng": 77.2197 }
+    ],
+    "createdAt": "2026-03-01T10:15:00.000Z",
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [77.2197, 28.6328],
+          [77.2167, 28.6448],
+          [77.2347, 28.6418],
+          [77.2327, 28.6278],
+          [77.2197, 28.6328]
+        ]
+      ]
+    }
+  }
+}
+```
+
+---
+
+## 5. Update Geofence Zone
+
+`PATCH /v1/merchant/zones/update/:id`
+
+Modifies geofence attributes, toggles active status, or redraws boundary polygon coordinates.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Zone UUID. |
+
+### Request Body Preview
+
+```json
+{
+  "name": "Central Delhi Metro Operational Zone (Extended)",
+  "isActive": true,
+  "notes": "Extended east boundary towards Pragati Maidan",
+  "coordinates": [
+    { "lat": 28.6328, "lng": 77.2197 },
+    { "lat": 28.6448, "lng": 77.2167 },
+    { "lat": 28.6418, "lng": 77.2447 },
+    { "lat": 28.6278, "lng": 77.2427 }
+  ]
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Geofence zone updated successfully",
+  "data": {
+    "areaSqKm": 4.88,
+    "zone": {
+      "id": "zone_oper_881920",
+      "merchantId": "mer_491823",
+      "name": "Central Delhi Metro Operational Zone (Extended)",
+      "type": "OPERATIONAL",
+      "isActive": true,
+      "notes": "Extended east boundary towards Pragati Maidan",
+      "createdAt": "2026-03-01T10:15:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+## 6. Delete Geofence Zone
+
+`DELETE /v1/merchant/zones/delete/:id`
+
+Deletes a geofence zone record permanently from the database.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Zone UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Geofence zone deleted successfully",
+  "data": null
+}
+```

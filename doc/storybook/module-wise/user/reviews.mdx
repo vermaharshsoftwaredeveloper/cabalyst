@@ -1,0 +1,395 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Reviews & Timeline" />
+
+# Passenger Reviews, Ride Timeline & Safety SOS
+
+The **Passenger Reviews & Safety Timeline Module** manages trip milestone status progressions, post-ride 5-star driver feedback, positive service attribute tags, real-time live ride sharing with trusted family members, and high-priority in-ride SOS panic alarms.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All review and timeline routes under `/v1/review` and `/v1/rideTimeline` are protected by enterprise middlewares:
+- `firebaseAuthMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.user`.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant scoping.
+- `requireMerchantAppAccess()`: Validates mobile application passenger entitlements.
+
+---
+
+## 1. Post-Ride Review & Driver Rating APIs
+
+### 1.1 Submit Trip Review & Rating
+
+`POST /v1/review`
+
+Submits star ratings (1 to 5), attribute tags (e.g. `CLEAN_CAR`, `SAFE_DRIVING`), and text feedback following a completed ride. Automatically recalibrates the driver's rolling average rating.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK-100492",
+  "targetType": "DRIVER",
+  "rating": 5,
+  "reviewTags": [
+    "CLEAN_CAR",
+    "SAFE_DRIVING",
+    "ON_TIME"
+  ],
+  "feedback": "Smooth driving and very polite behavior throughout the trip!",
+  "tipAmount": 20.00
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `bookingId` | `string` | **Required** | Booking UUID or display ID | Must correspond to a completed trip. |
+| `targetType` | `string` | **Required** | `DRIVER`, `PASSENGER`, `RIDE`, `VEHICLE`, `SERVICE` | Entity receiving the rating. Typically `DRIVER`. |
+| `rating` | `integer` | **Required** | Min: `1`, Max: `5` | Star rating score. |
+| `reviewTags` | `array` | Optional | Allowed: `CLEAN_CAR`, `GOOD_MUSIC`, `SAFE_DRIVING`, `FRIENDLY`, `ON_TIME`, `COMFORTABLE`, `PROFESSIONAL`, `GREAT_ROUTE` | Positive service attribute badges. |
+| `feedback` | `string` | Optional | Max: 500 chars | Free-text feedback review. |
+| `tipAmount` | `number` | Optional | Non-negative | Optional driver gratuity amount. |
+
+#### Business Logic
+- Verifies that `booking.status === 'COMPLETED'`. If ride is still ongoing or cancelled, returns `400 Bad Request` (`"You can review only completed rides."`).
+- Confirms the calling passenger was the actual rider on this booking.
+- Checks if a review was already submitted for this booking and target. Returns `400 Bad Request` (`"Review already submitted for this target."`) if duplicate.
+- Records rating in `Review` table.
+- Re-calculates driver's rolling average rating from all reviews and updates `DriverProfile.rating`.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Review submitted successfully",
+  "data": {
+    "id": "rev_991823aabb",
+    "bookingId": "BK-100492",
+    "reviewerId": "usr_c89123aabbcc",
+    "targetType": "DRIVER",
+    "targetId": "usr_driver_991823",
+    "rating": 5,
+    "reviewTags": [
+      "CLEAN_CAR",
+      "SAFE_DRIVING",
+      "ON_TIME"
+    ],
+    "feedback": "Smooth driving and very polite behavior throughout the trip!",
+    "tipAmount": 20.00,
+    "createdAt": "2026-03-21T12:45:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.2 Skip Review
+
+`POST /v1/review/skip`
+
+Allows the passenger to dismiss the post-ride rating modal without providing feedback.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK-100492",
+  "targetType": "DRIVER"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Review skipped successfully",
+  "data": null
+}
+```
+
+---
+
+### 1.3 Get Reviews for Target
+
+`GET /v1/review/:targetType/:targetId`
+
+Retrieves public ratings and aggregated star distribution for a driver or vehicle fleet category.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `targetType` | `string` | **Required** | `DRIVER`, `VEHICLE`, `SERVICE`. |
+| `targetId` | `string` | **Required** | UUID of the target driver or vehicle. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Reviews fetched successfully",
+  "data": {
+    "summary": {
+      "averageRating": 4.85,
+      "totalReviews": 142,
+      "starsBreakdown": {
+        "5": 120,
+        "4": 18,
+        "3": 3,
+        "2": 1,
+        "1": 0
+      }
+    },
+    "reviews": [
+      {
+        "id": "rev_991820",
+        "rating": 5,
+        "reviewTags": [
+          "SAFE_DRIVING",
+          "CLEAN_CAR"
+        ],
+        "feedback": "Great ride experience.",
+        "createdAt": "2026-03-20T18:00:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+---
+
+## 2. Ride Milestone Timeline & Activity APIs
+
+### 2.1 Get Booking Milestone Timeline
+
+`GET /v1/rideTimeline/timeline/:bookingId`
+
+Delivers chronological event checkpoints tracking ride status transitions from dispatch to drop-off.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Booking UUID or display ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking timeline fetched successfully",
+  "data": {
+    "bookingId": "BK-100492",
+    "currentStatus": "COMPLETED",
+    "timeline": [
+      {
+        "event": "BOOKING_CREATED",
+        "description": "Ride requested by passenger",
+        "timestamp": "2026-03-21T11:45:00.000Z"
+      },
+      {
+        "event": "DRIVER_ACCEPTED",
+        "description": "Driver Rajesh Kumar accepted dispatch",
+        "timestamp": "2026-03-21T11:46:30.000Z"
+      },
+      {
+        "event": "DRIVER_ARRIVED",
+        "description": "Driver arrived at pickup location",
+        "timestamp": "2026-03-21T11:52:00.000Z"
+      },
+      {
+        "event": "TRIP_STARTED",
+        "description": "OTP verified and ride began",
+        "timestamp": "2026-03-21T11:55:00.000Z"
+      },
+      {
+        "event": "TRIP_COMPLETED",
+        "description": "Ride completed at destination",
+        "timestamp": "2026-03-21T12:30:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 2.2 Check Review Eligibility
+
+`GET /v1/rideTimeline/review-eligibility/:bookingId`
+
+Checks if the passenger is currently eligible to review this booking.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Review eligibility fetched successfully",
+  "data": {
+    "bookingId": "BK-100492",
+    "isEligible": true,
+    "alreadyReviewed": false
+  }
+}
+```
+
+---
+
+## 3. Live Ride Sharing & SOS Emergency Alarm APIs
+
+### 3.1 Share Live Ride with Trusted Contacts
+
+`POST /v1/rideTimeline/share`
+
+Generates a secure public tracking web link and dispatches automated SMS alerts containing live vehicle coordinates to designated contacts.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK-100492",
+  "recipientName": "Rahul Rao",
+  "recipientPhone": "9822334455"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Active booking identifier. |
+| `recipientName` | `string` | **Required** | Contact person name. |
+| `recipientPhone` | `string` | **Required** | Contact 10-digit phone number. |
+
+#### Business Logic
+- Verifies that `booking.status` is currently active (`DRIVER_ACCEPTED`, `DRIVER_ARRIVED`, or `ON_TRIP`).
+- Generates a signed tracking token and web link: `https://track.metrofleet.com/ride?token=<share_token>`.
+- Sends SMS notification containing live vehicle plate number, driver details, and tracking URL.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Ride shared successfully",
+  "data": {
+    "shareId": "rsh_991820aabb",
+    "bookingId": "BK-100492",
+    "recipientName": "Rahul Rao",
+    "recipientPhone": "9822334455",
+    "shareUrl": "https://track.metrofleet.com/ride?token=rsh_token_881923aabbcc",
+    "createdAt": "2026-03-21T12:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 3.2 List Active Ride Share Links
+
+`GET /v1/rideTimeline/share/:bookingId`
+
+Retrieves all active contacts with whom this ride has been shared.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Ride shares fetched successfully",
+  "data": [
+    {
+      "shareId": "rsh_991820aabb",
+      "recipientName": "Rahul Rao",
+      "recipientPhone": "9822334455",
+      "shareUrl": "https://track.metrofleet.com/ride?token=rsh_token_881923aabbcc",
+      "createdAt": "2026-03-21T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### 3.3 Trigger SOS Emergency Alarm
+
+`POST /v1/rideTimeline/emergency`
+
+High-priority safety trigger for active rides. Dispatches emergency SOS SMS alerts with live GPS coordinates to all registered emergency contacts, triggers web alerts on the merchant monitoring console, and records an immutable safety event.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK-100492",
+  "latitude": 28.5840,
+  "longitude": 77.3120,
+  "reason": "Passenger triggered in-app SOS button"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | Active booking identifier. |
+| `latitude` | `number` | **Required** | Current passenger GPS latitude coordinate. |
+| `longitude` | `number` | **Required** | Current passenger GPS longitude coordinate. |
+| `reason` | `string` | Optional | Emergency alarm reason text. |
+
+#### Business Logic
+- Queries all active `EmergencyContact` records linked to calling passenger.
+- Dispatches automated high-priority SMS alerts containing the rider's emergency message and instant live tracking link.
+- Broadcasts real-time WebSocket alert to merchant administrative dashboard (`EMERGENCY_SOS_TRIGGERED`).
+- Records entry in `EmergencyAlert` table with status `TRIGGERED`.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Emergency alert triggered successfully. Your emergency contacts and support team have been notified.",
+  "data": {
+    "alertId": "emg_alt_991820aabb",
+    "bookingId": "BK-100492",
+    "status": "TRIGGERED",
+    "latitude": 28.5840,
+    "longitude": 77.3120,
+    "contactsNotified": 2,
+    "createdAt": "2026-03-21T12:15:00.000Z"
+  }
+}
+```
+
+---
+
+### 3.4 List Emergency Alerts History
+
+`GET /v1/rideTimeline/emergency`
+
+Retrieves history of emergency alerts triggered by this passenger.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Emergency alerts fetched successfully",
+  "data": [
+    {
+      "alertId": "emg_alt_991820aabb",
+      "bookingId": "BK-100492",
+      "status": "TRIGGERED",
+      "latitude": 28.5840,
+      "longitude": 77.3120,
+      "createdAt": "2026-03-21T12:15:00.000Z"
+    }
+  ]
+}
+```

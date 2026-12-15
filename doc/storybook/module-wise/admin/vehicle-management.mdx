@@ -1,0 +1,92 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/Vehicle Management" />
+
+# Vehicle Management
+
+## Purpose
+
+The **Vehicle Management** module maintains the platform-wide master vehicle classification system. It sets standardized vehicle categories (e.g. Bike, Auto, Hatchback, Sedan, SUV, Commercial/Delivery) that all merchant tenants utilize for fleet onboarding, ride booking fare calculations, and driver assignment. It also provides an approval queue for merchant-requested vehicle category additions.
+
+## Scope
+
+- **Master Vehicle Categories:** Standardized registry of vehicle categories defining seating capacity, luggage limit, service category, and display icon.
+- **Availability State:** Toggle platform-wide activation or deactivation of vehicle classes.
+- **Merchant Suggestions Queue:** Review, approve, or reject new vehicle category requests proposed by individual merchants.
+- **Vehicle Type Grouping:** Filter and group categories by underlying physical vehicle types (`TWO_WHEELER`, `THREE_WHEELER`, `FOUR_WHEELER`).
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/admin/vehicle/vehicleCategory.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/vehicle/vehicleCategory.routes.js)
+- **Controllers:**
+  - [`src/api/v1/controller/admin/vehicle/vehicleCategory.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/vehicle/vehicleCategory.controller.js)
+  - [`src/api/v1/controller/admin/vehicle/vehicleCategorySuggestion.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/vehicle/vehicleCategorySuggestion.controller.js)
+- **Helper:** [`src/api/v1/helper/admin/vehicle/vehicleCategory.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/vehicle/vehicleCategory.helper.js)
+- **RBAC Module:** [`src/api/v1/constants/rbac.constant.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/constants/rbac.constant.js) (`rbacModules.VEHICLES`)
+
+## API Endpoints
+
+### 1. List Master Vehicle Categories
+- **Method:** `GET`
+- **Path:** `/v1/vehicleCategory/get-all`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+- **Query Parameters:** `page`, `limit`, `status` (`ACTIVE`, `INACTIVE`), `search`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Vehicle categories fetched successfully.",
+  "data": [
+    {
+      "id": "cm2veh001",
+      "categoryName": "Sedan Prime",
+      "vehicleType": "FOUR_WHEELER",
+      "seatingCapacity": 4,
+      "luggageCapacity": 2,
+      "iconUrl": "https://storage.rideswift.com/categories/sedan.png",
+      "isActive": true,
+      "createdAt": "2026-07-20T10:00:00.000Z"
+    },
+    {
+      "id": "cm2veh002",
+      "categoryName": "SUV Plus",
+      "vehicleType": "FOUR_WHEELER",
+      "seatingCapacity": 6,
+      "luggageCapacity": 4,
+      "iconUrl": "https://storage.rideswift.com/categories/suv.png",
+      "isActive": true,
+      "createdAt": "2026-07-20T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+### 2. Create Master Vehicle Category
+- **Method:** `POST`
+- **Path:** `/v1/vehicleCategory/create`
+- **Request Body:**
+```json
+{
+  "categoryName": "Electric Bike",
+  "vehicleType": "TWO_WHEELER",
+  "seatingCapacity": 1,
+  "luggageCapacity": 1,
+  "iconUrl": "https://storage.rideswift.com/categories/ebike.png",
+  "description": "Eco-friendly two-wheeler for quick urban transit"
+}
+```
+
+### 3. Suggestions Review & Lifecycle
+- `PUT /v1/vehicleCategory/update` — Update category attributes, capacities, or iconography.
+- `PATCH /v1/vehicleCategory/change-status` — Toggle category availability (`ACTIVE` / `INACTIVE`).
+- `DELETE /v1/vehicleCategory/delete` — Delete category if no active vehicles are bound to it.
+- `GET /v1/vehicleCategory/suggestions` — List pending vehicle category suggestions submitted by merchants.
+- `POST /v1/vehicleCategory/suggestions/:id/approve` — Approve merchant suggestion and promote it to global master category.
+- `POST /v1/vehicleCategory/suggestions/:id/reject` — Reject suggestion with an administrative explanation.
+
+## UI Panel Representation
+
+- **Master Vehicle Categories Tab:** Card Grid / Table displaying Category Icon, Name, Physical Type Tag (`TWO_WHEELER`, `FOUR_WHEELER`), Seating Capacity, Active Switch, and Edit/Delete Actions.
+- **Category Suggestions Queue Tab:** Table of Merchant Requests showing Requesting Merchant Name, Proposed Category, Justification Note, Requested Date, and Instant Approve/Reject Buttons.
+- **Category Form Modal:** Upload Icon Image, Category Name, Vehicle Type Dropdown, Capacity Counters.

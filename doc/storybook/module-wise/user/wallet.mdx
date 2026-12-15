@@ -1,0 +1,137 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Wallet" />
+
+# Passenger Wallet & Financial Ledger Management
+
+The **Passenger Wallet Module** provides balance retrieval and chronological ledger tracking for passenger in-app stored value, promotional cashbacks, UPI deposits, and ride booking fare debits.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+Wallet endpoints under `/v1/profile` and `/v1/passenger` are secured by enterprise policies:
+- `firebaseAuthMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts authenticated `req.user`.
+- `requireAnyRole(['PASSENGER'])`: Enforces role-based isolation, rejecting non-passenger tokens.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` from the `X-Merchant-Id` header to enforce tenant scoping.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS plan entitles mobile application passenger access.
+
+---
+
+## Endpoints Overview
+
+| Endpoint | Method | Description |
+| :--- | :--- | :--- |
+| `/v1/profile/wallet` | `GET` | Fetches current passenger wallet balance and master record. |
+| `/v1/passenger/wallet` | `GET` | Mobile alias to fetch current passenger wallet balance. |
+| `/v1/profile/wallet/history` | `GET` | Chronological ledger of all wallet transactions (credits and debits). |
+| `/v1/passenger/wallet/history` | `GET` | Mobile alias for wallet transaction history. |
+
+---
+
+## 1. Get Wallet Balance
+
+`GET /v1/profile/wallet` (or `GET /v1/passenger/wallet`)
+
+Retrieves the current available digital wallet balance for the authenticated passenger.
+
+### Headers Required
+- `Authorization`: `Bearer <TOKEN>`
+- `X-Merchant-Id`: `<MERCHANT_ID>`
+
+### Response (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": null,
+  "error": "",
+  "items": {
+    "id": "8e86961b-b77a-4d66-958c-f5d1fbfb9758",
+    "userId": "a791c52a-fc4b-4c01-8e8f-f1ee2042d654",
+    "balance": "1050",
+    "createdAt": "2026-09-22T07:37:35.000Z",
+    "updatedAt": "2026-09-22T07:37:35.000Z"
+  }
+}
+```
+
+---
+
+## 2. Get Wallet Transaction History
+
+`GET /v1/profile/wallet/history` (or `GET /v1/passenger/wallet/history`)
+
+Returns all chronological debits, top-ups, promotional credits, and ride fare payments associated with the passenger's wallet.
+
+### Headers Required
+- `Authorization`: `Bearer <TOKEN>`
+- `X-Merchant-Id`: `<MERCHANT_ID>`
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `page` | Integer | No | `1` | `>= 1` | Page number for pagination |
+| `limit` | Integer | No | `10` | `1` to `50` | Number of records per page |
+| `type` | String | No | None | `CREDIT`, `DEBIT` | Filter by coin flow (inflow vs outflow) |
+| `status` | String | No | None | `COMPLETED`, `PENDING`, `FAILED`, `SUCCESS` | Transaction status |
+| `referenceType` | String | No | None | `BOOKING`, `PROMO`, `MANUAL`, `REFERRAL` | Transaction reason category |
+| `fromDate` | String | No | None | `YYYY-MM-DD` | Filter transactions from this date |
+| `toDate` | String | No | None | `YYYY-MM-DD` | Filter transactions up to this date |
+| `minAmount` | Number | No | None | `>= 0` | Minimum transaction amount |
+| `maxAmount` | Number | No | None | `>= 0` | Maximum transaction amount |
+| `search` | String | No | None | Any string | Search description, reference ID, or booking ID |
+
+### Response (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": null,
+  "error": "",
+  "items": {
+    "transactions": [
+      {
+        "id": "b1111111-2222-3333-4444-555555555555",
+        "walletId": "8e86961b-b77a-4d66-958c-f5d1fbfb9758",
+        "amount": "200",
+        "type": "DEBIT",
+        "status": "COMPLETED",
+        "description": "Paid for Ride #BK-102",
+        "referenceType": "BOOKING",
+        "referenceId": null,
+        "createdAt": "2026-09-21T07:37:35.000Z",
+        "cfOrderId": null,
+        "cfPaymentId": null,
+        "bookingId": null,
+        "booking": null
+      },
+      {
+        "id": "b2222222-3333-4444-5555-666666666666",
+        "walletId": "8e86961b-b77a-4d66-958c-f5d1fbfb9758",
+        "amount": "100",
+        "type": "CREDIT",
+        "status": "COMPLETED",
+        "description": "Promotional Cashback Credit",
+        "referenceType": "PROMO",
+        "referenceId": null,
+        "createdAt": "2026-09-20T07:37:35.000Z",
+        "cfOrderId": null,
+        "cfPaymentId": null,
+        "bookingId": null,
+        "booking": null
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 4,
+      "totalPages": 1
+    }
+  }
+}
+```
+

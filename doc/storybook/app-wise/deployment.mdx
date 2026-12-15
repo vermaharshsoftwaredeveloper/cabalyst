@@ -1,0 +1,31 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/App Wise/Deployment" />
+
+# Deployment
+
+## Runtime shape
+
+- Express backend
+- Prisma/Postgres persistence
+- Socket.IO realtime layer
+- background worker logic in shared services
+
+## Practical deployment notes
+
+- keep `prisma generate` and migration steps in sync
+- verify env vars before starting the app
+- make sure socket and worker processes point to the same database
+- keep the merchant context logic enabled everywhere the API runs
+
+## Current concern
+
+On Windows, Prisma client generation can be blocked if the query engine file is already locked by a running process.
+
+## Files to review
+
+- `index.js`
+- `app.js`
+- `src/api/v1/index.js`
+- `src/api/v1/socket/socket.server.js`
+- `src/api/v1/services/bookingRequestWorker.service.js`

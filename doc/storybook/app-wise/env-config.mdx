@@ -1,0 +1,33 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/App Wise/Environment Config" />
+
+# Environment Config
+
+## What this project depends on
+
+- database connection
+- JWT secrets
+- Firebase service credentials
+- mail configuration
+- Redis connection
+- socket and worker runtime settings
+
+## What to document in env files
+
+- required variable name
+- example value shape
+- who uses it
+- whether it is required in local/dev/prod
+
+## Current documentation goal
+
+The backend should have one clear place that explains which env values are needed for auth, database, realtime, notifications, and merchant management.
+
+## Files to inspect
+
+- `index.js`
+- `app.js`
+- `src/api/v1/config/db.js`
+- `src/api/v1/utills/jwt.js`
+- `src/api/v1/middlewares/firebaseAuth.middleware.js`

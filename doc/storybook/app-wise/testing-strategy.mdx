@@ -1,0 +1,29 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/App Wise/Testing Strategy" />
+
+# Testing Strategy
+
+## What should be verified
+
+- merchant CRUD happy path
+- merchant block and unblock
+- feature enable and disable
+- merchant auth rejection for public endpoints
+- merchantId propagation in token/session/socket
+- tenant isolation in list/detail queries
+
+## What should be added next
+
+- integration tests for merchant routes
+- tenant-scoping tests for booking and driver flows
+- worker-level isolation tests
+- regression tests for auth middleware
+
+## Verification priority
+
+1. schema and migration validity
+2. merchant CRUD behavior
+3. auth boundary behavior
+4. tenant data isolation
+5. realtime and worker isolation

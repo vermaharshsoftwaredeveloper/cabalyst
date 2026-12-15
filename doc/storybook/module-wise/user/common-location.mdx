@@ -1,0 +1,618 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Locations" />
+
+# Passenger Locations, City Hubs & Saved Favorites
+
+The **Passenger Locations Module** manages operating geography hierarchies (States and Cities), recent address search histories, and passenger-saved favorite destinations (Home, Work, and Custom Places) for 1-tap ride bookings.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+Location endpoints under `/v1/location` and `/v1/profile/locations` are secured by enterprise policies:
+- **Public Directory Lookups:** State catalogs (`/v1/location/states`) and city directories (`/v1/location/cities`) are publicly accessible without authentication for guest exploration.
+- **Authenticated Saved Addresses:** User-specific recent searches and favorite bookmarks require `firebaseAuthMiddleware`, `resolveMerchantContext({ requireContext: true })`, and `requireMerchantAppAccess()`.
+
+---
+
+## 1. Operating Cities & States Catalog APIs
+
+### 1.1 List Operating States
+
+`GET /v1/location/states`
+
+Retrieves all active provinces and states currently enabled for tenant operations.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "States fetched successfully",
+  "data": [
+    {
+      "id": "state_delhi_01",
+      "name": "Delhi",
+      "code": "DL",
+      "countryId": "cntry_in_01",
+      "isActive": true
+    },
+    {
+      "id": "state_up_02",
+      "name": "Uttar Pradesh",
+      "code": "UP",
+      "countryId": "cntry_in_01",
+      "isActive": true
+    },
+    {
+      "id": "state_haryana_03",
+      "name": "Haryana",
+      "code": "HR",
+      "countryId": "cntry_in_01",
+      "isActive": true
+    }
+  ]
+}
+```
+
+---
+
+### 1.2 List Cities by State ID
+
+`GET /v1/location/states/:stateId/cities`
+
+Retrieves active operating cities located within a specified state.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `stateId` | `string` | **Required** | State UUID identifier. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Cities fetched successfully",
+  "data": [
+    {
+      "id": "city_noida_02",
+      "name": "Noida",
+      "stateId": "state_up_02",
+      "latitude": 28.5355,
+      "longitude": 77.3910,
+      "isActive": true
+    },
+    {
+      "id": "city_ghaziabad_03",
+      "name": "Ghaziabad",
+      "stateId": "state_up_02",
+      "latitude": 28.6692,
+      "longitude": 77.4538,
+      "isActive": true
+    }
+  ]
+}
+```
+
+---
+
+### 1.3 List All Active Cities
+
+`GET /v1/location/cities`
+
+Returns a catalog of all operating platform cities across all states.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "All cities fetched successfully",
+  "data": [
+    {
+      "id": "city_delhi_01",
+      "name": "New Delhi",
+      "stateId": "state_delhi_01",
+      "latitude": 28.6139,
+      "longitude": 77.2090
+    },
+    {
+      "id": "city_noida_02",
+      "name": "Noida",
+      "stateId": "state_up_02",
+      "latitude": 28.5355,
+      "longitude": 77.3910
+    }
+  ]
+}
+```
+
+---
+
+### 1.4 Get City Details by ID
+
+`GET /v1/location/cities/:cityId`
+
+Fetches individual city coordinates, bounding metadata, and associated state profile.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `cityId` | `string` | **Required** | City UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "City fetched successfully",
+  "data": {
+    "id": "city_noida_02",
+    "name": "Noida",
+    "stateId": "state_up_02",
+    "latitude": 28.5355,
+    "longitude": 77.3910,
+    "state": {
+      "id": "state_up_02",
+      "name": "Uttar Pradesh",
+      "code": "UP"
+    }
+  }
+}
+```
+
+---
+
+## 2. Recent Search Addresses APIs
+
+### 2.1 Save Recent Destination Address
+
+`POST /v1/location/save-address`
+
+Caches a recently searched or booked location in the passenger's history to auto-suggest in subsequent ride searches.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "address": "DLF Mall of India, Sector 18, Noida",
+  "latitude": 28.5677,
+  "longitude": 77.3211,
+  "type": "RECENT_SEARCH"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `address` | `string` | **Required** | Full postal or landmark address text. |
+| `latitude` | `number` | **Required** | GPS latitude coordinate. |
+| `longitude` | `number` | **Required** | GPS longitude coordinate. |
+| `type` | `string` | Optional | Address category tag (e.g. `RECENT_SEARCH`, `PICKUP`, `DROP`). |
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Address saved successfully",
+  "data": {
+    "id": "addr_rec_991823",
+    "userId": "usr_c89123aabbcc",
+    "address": "DLF Mall of India, Sector 18, Noida",
+    "latitude": 28.5677,
+    "longitude": 77.3211,
+    "createdAt": "2026-03-21T13:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.2 Get Recent Searches (Completed Booking Locations)
+
+`GET /v1/location/recent-searches`
+*(Alias supported: `GET /v1/location/recent-addresses`)*
+
+Retrieves the passenger's last 10 unique booked locations (both Pickup and Drop) from **`COMPLETED`** rides, dynamically enriched with `isFavoriteLocation` and `isSavedLocation` / `savedLocationName` flags.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `limit` | `number` | Optional | `10` | Max unique locations to retrieve (1 to 20). |
+
+#### Business Logic
+- Strictly queries rides where `status = 'COMPLETED'` and `passengerId = req.user.uid`.
+- Evaluates both Drop and Pickup locations chronologically.
+- Automatically deduplicates recurring locations so the passenger receives up to 10 distinct destinations.
+- Cross-references each location against the passenger's `FavoriteLocation` and `SavedLocation` entries:
+  - `isFavoriteLocation`: `true` if pinned in favorites, else `false`.
+  - `isSavedLocation`: `true` if saved, else `false`.
+  - `savedLocationName`: Label title (e.g. `"Home"`, `"Work"`), or `null`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Recent searches fetched successfully.",
+  "error": "",
+  "items": {
+    "items": [
+      {
+        "address": "Flat 402, Lotus Boulevard, Sector 100, Noida, UP 201304",
+        "latitude": 28.5355,
+        "longitude": 77.3910,
+        "type": "DROP",
+        "lastBookedAt": "2026-03-24T12:30:00.000Z",
+        "isFavoriteLocation": false,
+        "favoriteLocationId": null,
+        "isSavedLocation": true,
+        "savedLocationId": "saved_7f8a9b0c-1234-5678-9abc-def012345678",
+        "savedLocationName": "Home"
+      },
+      {
+        "address": "Terminal 3, Indira Gandhi International Airport, New Delhi",
+        "latitude": 28.5562,
+        "longitude": 77.1000,
+        "type": "PICKUP",
+        "lastBookedAt": "2026-03-23T09:15:00.000Z",
+        "isFavoriteLocation": true,
+        "favoriteLocationId": "fav_48c7e912-32a1-4321-9876-123456789abc",
+        "isSavedLocation": false,
+        "savedLocationId": null,
+        "savedLocationName": null
+      },
+      {
+        "address": "Select Citywalk Mall, Saket, New Delhi",
+        "latitude": 28.5284,
+        "longitude": 77.2195,
+        "type": "DROP",
+        "lastBookedAt": "2026-03-22T18:00:00.000Z",
+        "isFavoriteLocation": false,
+        "favoriteLocationId": null,
+        "isSavedLocation": false,
+        "savedLocationId": null,
+        "savedLocationName": null
+      }
+    ],
+    "summary": {
+      "totalRows": 3
+    }
+  }
+}
+```
+
+---
+
+## 3. Pinned Favorite Locations APIs (Quick Pins)
+
+Favorite locations are quick pinned coordinates and addresses without custom title labels for rapid bookmarking.
+
+### 3.1 List Pinned Favorite Locations
+
+`GET /v1/profile/favorites`
+
+Retrieves the passenger's pinned favorite destinations.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Scopes search strictly to `userId = req.user.uid`.
+- Orders entries by `createdAt: 'desc'`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Favorite locations fetched successfully.",
+  "error": "",
+  "items": {
+    "items": [
+      {
+        "id": "fav_loc_001",
+        "userId": "usr_c89123aabbcc",
+        "address": "Terminal 3, IGI Airport, New Delhi, Delhi 110037",
+        "latitude": 28.5562,
+        "longitude": 77.1000,
+        "createdAt": "2026-03-24T08:30:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 1
+    }
+  }
+}
+```
+
+---
+
+### 3.2 Add Pinned Favorite Location
+
+`POST /v1/profile/favorites`
+
+Pins a quick favorite location. Does not require or accept a `name` field.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "address": "Terminal 3, IGI Airport, New Delhi, Delhi 110037",
+  "latitude": 28.5562,
+  "longitude": 77.1000
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `address` | `string` | **Required** | Free text | Complete address landmark string. |
+| `latitude` | `number` | **Required** | Valid latitude | GPS latitude. |
+| `longitude` | `number` | **Required** | Valid longitude | GPS longitude. |
+
+#### Business Logic
+- Validates coordinates and address strings.
+- Inserts new record in `FavoriteLocation` bound to calling user.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "subCode": 201,
+  "message": "Favorite location added successfully.",
+  "error": "",
+  "items": {
+    "id": "fav_loc_001",
+    "userId": "usr_c89123aabbcc",
+    "address": "Terminal 3, IGI Airport, New Delhi, Delhi 110037",
+    "latitude": 28.5562,
+    "longitude": 77.1000,
+    "createdAt": "2026-03-24T08:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 3.3 Delete Pinned Favorite Location
+
+`DELETE /v1/profile/favorites/:favoriteId`
+
+Removes a pinned favorite location.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `favoriteId` | `string` | **Required** | Target favorite location UUID to delete. |
+
+#### Business Logic
+- Confirms ownership (`userId = req.user.uid`). Returns `404 Not Found` if missing.
+- Deletes row from `FavoriteLocation`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Favorite location deleted successfully.",
+  "error": "",
+  "items": null
+}
+```
+
+---
+
+## 4. Saved Locations APIs (Home, Work, Custom with Contact)
+
+Saved locations store comprehensive passenger destinations with custom labels (Home, Work, Mom's Place) and optional contact numbers for pickup/drop assistance.
+
+### 4.1 List Saved Locations
+
+`GET /v1/profile/saved-locations`
+
+Retrieves all saved destinations for the authenticated passenger.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Saved locations fetched successfully.",
+  "error": "",
+  "items": {
+    "items": [
+      {
+        "id": "saved_loc_001",
+        "userId": "usr_c89123aabbcc",
+        "name": "Home",
+        "address": "Flat 402, Lotus Boulevard, Sector 100, Noida, UP 201304",
+        "latitude": 28.5355,
+        "longitude": 77.3910,
+        "mobileNumber": "+919876543210",
+        "createdAt": "2026-03-24T08:35:00.000Z",
+        "updatedAt": "2026-03-24T08:35:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 1
+    }
+  }
+}
+```
+
+---
+
+### 4.2 Add Saved Location
+
+`POST /v1/profile/saved-locations`
+
+Creates a new saved location with title label and optional contact mobile number.
+
+#### Request Body (`application/json`) - Variant 1 (With Mobile Number)
+
+```json
+{
+  "name": "Home",
+  "address": "Flat 402, Lotus Boulevard, Sector 100, Noida, UP 201304",
+  "latitude": 28.5355,
+  "longitude": 77.3910,
+  "mobileNumber": "+919876543210"
+}
+```
+
+#### Request Body (`application/json`) - Variant 2 (Without Mobile Number)
+
+```json
+{
+  "name": "Work",
+  "address": "DLF Cyber City, Building 10, DLF Phase 2, Sector 24, Gurugram, Haryana 122002",
+  "latitude": 28.4905,
+  "longitude": 77.0902
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `string` | **Required** | Destination title (e.g. `Home`, `Work`, `Gym`). Must be unique per user (case-sensitive). |
+| `address` | `string` | **Required** | Complete postal address or landmark text. |
+| `latitude` | `number` | **Required** | GPS latitude coordinate. |
+| `longitude` | `number` | **Required** | GPS longitude coordinate. |
+| `mobileNumber` | `string` | Optional | Alternate contact phone number for this address. |
+
+#### Business Logic
+- `name` is **strictly unique per user** (case-sensitive). If a user attempts to save two locations with the same title (e.g. `"Home"` and `"Home"`), the request is rejected with `400 Bad Request`.
+- Enforced at both database level (`@@unique([userId, name])`) and helper validation level.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "subCode": 201,
+  "message": "Saved location created successfully.",
+  "error": "",
+  "items": {
+    "id": "saved_loc_001",
+    "userId": "usr_c89123aabbcc",
+    "name": "Home",
+    "address": "Flat 402, Lotus Boulevard, Sector 100, Noida, UP 201304",
+    "latitude": 28.5355,
+    "longitude": 77.3910,
+    "mobileNumber": "+919876543210",
+    "createdAt": "2026-03-24T08:35:00.000Z",
+    "updatedAt": "2026-03-24T08:35:00.000Z"
+  }
+}
+```
+
+#### Duplicate Error Response (`400 Bad Request`)
+
+```json
+{
+  "status": false,
+  "subCode": 400,
+  "message": "A saved location with this name already exists.",
+  "error": null,
+  "items": null
+}
+```
+
+---
+
+### 4.3 Update Saved Location
+
+`PUT /v1/profile/saved-locations/:savedLocationId`
+
+Updates title, address, coordinates, or contact phone of an existing saved location.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `savedLocationId` | `string` | **Required** | Target saved location UUID. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "name": "Home (Renovated)",
+  "address": "Flat 402, Lotus Boulevard, Sector 100, Noida, UP 201304",
+  "latitude": 28.5355,
+  "longitude": 77.3910,
+  "mobileNumber": "+919123456789"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Saved location updated successfully.",
+  "error": "",
+  "items": {
+    "id": "saved_loc_001",
+    "userId": "usr_c89123aabbcc",
+    "name": "Home (Renovated)",
+    "address": "Flat 402, Lotus Boulevard, Sector 100, Noida, UP 201304",
+    "latitude": 28.5355,
+    "longitude": 77.3910,
+    "mobileNumber": "+919123456789",
+    "createdAt": "2026-03-24T08:35:00.000Z",
+    "updatedAt": "2026-03-24T08:40:00.000Z"
+  }
+}
+```
+
+---
+
+### 4.4 Delete Saved Location
+
+`DELETE /v1/profile/saved-locations/:savedLocationId`
+
+Removes a saved location.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `savedLocationId` | `string` | **Required** | Target saved location UUID to delete. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "subCode": 200,
+  "message": "Saved location deleted successfully.",
+  "error": "",
+  "items": null
+}
+```

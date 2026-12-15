@@ -1,0 +1,269 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Wallet" />
+
+# Merchant Wallet & API Token Usage
+
+The **Merchant Wallet Module** governs the operational prepayment funds and metered third-party API consumption (Google Maps Platform & SMS OTP Gateways). Tenants use their prepaid wallet balance to maintain platform operations, top up metered token balances, and inspect real-time billing burndown rates.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/wallet` are secured by enterprise middleware layers:
+- `authMiddleware`: Validates JWT token from bearer authorization header.
+- `requireActiveAccount()`: Validates that the merchant account is not suspended.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts access to administrative staff.
+- `resolveMerchantContext({ requireContext: true })`: Enforces tenant boundary isolation (`req.merchantId`).
+- `requireMerchantWebAccess()`: Verifies SaaS plan permits access to the Web Portal.
+- `requireMerchantOperation('REPORTS', 'read' | 'write')`:
+  - `REPORTS:read`: Required for viewing balance, API burndown, and ledger transactions.
+  - `REPORTS:write`: Required for initiating wallet balance top-ups.
+
+---
+
+## 1. Get Wallet Overview
+
+`GET /v1/merchant/wallet/overview`
+
+Fetches current liquid operating funds, cumulative spend, and the latest top-up recharge timestamp.
+
+### Query Parameters
+
+This endpoint requires no query parameters.
+
+### Business Logic
+
+1. Queries `merchantWallet` record linked directly to `req.merchantId`.
+2. Returns liquid `currentBalance` in currency units (INR).
+3. Tracks cumulative historic operational debits in `totalSpent`.
+4. Returns formatted `lastRechargeDate` (`YYYY-MM-DD`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Wallet overview fetched successfully",
+  "data": {
+    "tabName": "Wallet & API Usage",
+    "wallet": {
+      "currentBalance": 14500.50,
+      "totalSpent": 35499.50,
+      "lastRechargeDate": "2026-02-25"
+    }
+  }
+}
+```
+
+---
+
+## 2. Get API Token Usage
+
+`GET /v1/merchant/wallet/token-usage`
+
+Provides real-time tracking of metered external service quotas, remaining token balances, consumption percentages, and unit costs.
+
+### Query Parameters
+
+This endpoint requires no query parameters.
+
+### Pricing Constants & Allocation Logic
+
+| Service | Allocation Source | Unit Rate | Calculation Formula |
+|---|---|---|---|
+| **Google Maps Platform** | `currentPlan.includedGoogleTokens` (Default: 50,000) | $2.50 per 1,000 requests | `(usedRequests / 1000) * 2.50` |
+| **SMS Service** | `currentPlan.includedSmsTokens` (Default: 10,000) | $0.05 per message | `usedMessages * 0.05` |
+
+### Business Logic
+
+1. **Active SaaS Subscription**: Resolves the merchant's active plan tier (`status = ACTIVE`, `endDate >= now`). Computes `remainingDays` until tier expiration.
+2. **Google Maps Consumption**:
+   - `totalAllocated`: Plan quota or fallback default (50,000 requests).
+   - `remainingRequests`: Current balance stored in `merchant.googleApiTokenBalance`.
+   - `usedRequests`: `totalAllocated - remainingRequests`.
+   - `percentageUsed`: Evaluated as `round((used / total) * 100, 1)`.
+   - `estimatedMonthlyCost`: Projected monthly cost based on current consumption.
+3. **SMS OTP Consumption**:
+   - `totalAllocated`: Plan quota or fallback default (10,000 messages).
+   - `remainingMessages`: Current balance stored in `merchant.smsTokenBalance`.
+   - `usedMessages`: `totalAllocated - remainingMessages`.
+   - `percentageUsed`: Evaluated as `round((used / total) * 100, 1)`.
+   - `estimatedMonthlyCost`: Projected monthly cost based on current consumption.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "API token usage fetched successfully",
+  "data": {
+    "tabName": "Wallet & API Usage",
+    "activeSubscription": {
+      "id": "sub_enterprise_01",
+      "merchantId": "mer_491823",
+      "planId": "plan_gold_tier",
+      "status": "ACTIVE",
+      "startDate": "2026-02-01T00:00:00.000Z",
+      "endDate": "2026-03-03T00:00:00.000Z",
+      "remainingDays": 10,
+      "plan": {
+        "id": "plan_gold_tier",
+        "name": "Gold Fleet Enterprise",
+        "price": 9999.00,
+        "includedGoogleTokens": 50000,
+        "includedSmsTokens": 10000
+      }
+    },
+    "remainingDays": 10,
+    "apiUsage": {
+      "googleMaps": {
+        "title": "Google Maps API",
+        "description": "Location and routing services",
+        "usedRequests": 42500,
+        "totalAllocated": 50000,
+        "remainingRequests": 7500,
+        "percentageUsed": 85.0,
+        "costPerThousand": 2.50,
+        "estimatedMonthlyCost": 106.25
+      },
+      "smsService": {
+        "title": "SMS Service",
+        "description": "Customer notifications and OTP",
+        "usedMessages": 8200,
+        "totalAllocated": 10000,
+        "remainingMessages": 1800,
+        "percentageUsed": 82.0,
+        "costPerMessage": 0.05,
+        "estimatedMonthlyCost": 410.00
+      }
+    }
+  }
+}
+```
+
+---
+
+## 3. Add Funds to Wallet
+
+`POST /v1/merchant/wallet/add-funds`
+
+Deposits prepayment funds into the merchant's operational balance following a successful payment gateway transaction.
+
+### Request Body Specification
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `amount` | `number` | **Required** | Must be greater than `0`. | Monetary amount in INR to credit to the operational wallet. |
+| `paymentGatewayOrderId` | `string` | Optional | Alphanumeric string | Unique payment gateway order identifier (e.g. Razorpay/Stripe order ID). |
+| `referenceId` | `string` | Optional | Defaults to `PG_TXN_[timestamp]` | Payment gateway transaction or bank reference code. |
+| `description` | `string` | Optional | Defaults to `"Wallet top-up via Payment Gateway"` | Custom description for the ledger entry. |
+
+#### Request Body Preview
+
+```json
+{
+  "amount": 5000.00,
+  "paymentGatewayOrderId": "order_EK51kLmP982",
+  "referenceId": "pay_982349129482",
+  "description": "Quarterly API Token Buffer Recharge"
+}
+```
+
+### Business Logic & Atomic Transaction
+
+1. **Validation**: Rejects invalid, non-numeric, or non-positive amounts with `400 Bad Request`.
+2. **Prisma `$transaction` Execution**:
+   - Queries `merchantWallet` record for `merchantId`.
+   - If wallet does not exist, creates it initialized with `balance = amount`.
+   - If wallet exists, atomically increments `balance` by `amount`.
+   - Updates `lastRechargeAt` to current UTC timestamp.
+   - Inserts immutable audit record in `merchantWalletTransaction`:
+     - `merchantWalletId`: Linked wallet ID.
+     - `amount`: Recharge amount.
+     - `type`: `CREDIT_RECHARGE`.
+     - `status`: `COMPLETED`.
+     - `description`: Custom or default narration.
+     - `referenceId`: Transaction reference code.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Funds added to wallet successfully",
+  "data": {
+    "walletId": "wlt_9812401",
+    "newBalance": 19500.50,
+    "totalSpent": 35499.50,
+    "rechargeAmount": 5000.00,
+    "rechargeDate": "2026-02-28T14:45:00.000Z",
+    "transactionId": "tx_wal_8849102"
+  }
+}
+```
+
+---
+
+## 4. Get Wallet Transactions
+
+`GET /v1/merchant/wallet/transactions`
+
+Retrieves a chronologically ordered, paginated ledger statement of all wallet debits and credits.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Number of transaction items per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive filter matching `id`, `description`, or `referenceId`. |
+| `fromDate` | `string` | Optional | None | `YYYY-MM-DD` or ISO string | Ledger items created on or after this timestamp. |
+| `toDate` | `string` | Optional | None | `YYYY-MM-DD` or ISO string | Ledger items created on or before this timestamp (end of day). |
+
+### Business Logic
+
+1. Resolves `merchantWallet.id` for `merchantId`. Returns empty items list if wallet has not been initialized.
+2. Applies case-insensitive search and date range boundaries.
+3. Orders transactions in descending chronological order (`createdAt: desc`).
+4. Identifies transaction types:
+   - `CREDIT_RECHARGE`: Funds added via gateway top-up.
+   - `DEBIT_API_USAGE`: Prepayment deductions for external API token burst allocations.
+   - `DEBIT_SUBSCRIPTION`: Direct platform tier renewals deducted from liquid wallet balance.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Transaction history fetched successfully",
+  "data": {
+    "items": [
+      {
+        "transactionId": "tx_wal_8849102",
+        "amount": 5000.00,
+        "type": "CREDIT_RECHARGE",
+        "status": "COMPLETED",
+        "description": "Quarterly API Token Buffer Recharge",
+        "referenceId": "pay_982349129482",
+        "createdAt": "2026-02-28T14:45:00.000Z"
+      },
+      {
+        "transactionId": "tx_wal_7719201",
+        "amount": 250.00,
+        "type": "DEBIT_API_USAGE",
+        "status": "COMPLETED",
+        "description": "Burst allocation: 100k Google Maps API Requests",
+        "referenceId": "SYS_AUTO_BURST_001",
+        "createdAt": "2026-02-20T11:20:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 35,
+      "totalPages": 4
+    }
+  }
+}
+```

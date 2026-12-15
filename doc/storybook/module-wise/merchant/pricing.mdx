@@ -1,0 +1,1280 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Pricing" />
+
+# Merchant Pricing & Dynamic Tariffs
+
+## Module Overview
+
+The **Merchant Pricing** module manages fare structures, dynamic surcharges, distance tariffs, and advance booking deposit policies for a SaaS Merchant tenant. It supports a multi-tier geographical hierarchy (`GLOBAL` / `COUNTRY` → `STATE` → `CITY`), five distinct service calculation models (`LOCAL`, `PARCEL`, `AIRPORT`, `OUTSTATION`, `RENTAL`), versioned audit tracking with snapshot history, one-click historical restore, and dynamic rental package catalog generation.
+
+---
+
+## Architectural Principles & Hierarchical Scope Engine
+
+### 1. Geographical Scoping Hierarchy
+Pricing rules can be declared at three specific granularities:
+- `GLOBAL` (also referred to as `COUNTRY`): Default pricing for an entire country.
+- `STATE`: Specific state tariff overriding country defaults.
+- `CITY`: City-specific tariff overriding both state and global defaults.
+
+When the booking engine computes fares, it follows highest-specificity precedence:
+`City Pricing Rule` → `State Pricing Rule` → `Country/Global Rule`
+
+### 2. Composite Pricing Key
+Every pricing record generates an immutable uniqueness key:
+`PR:<SCOPE>:<COUNTRY_ID>:<STATE_ID>:<CITY_ID>:<SERVICE_TYPE_ID>:<VEHICLE_CATEGORY_ID>`
+
+Duplicate combinations under the same merchant tenant are rejected with `Pricing rule already exists`.
+
+### 3. Service Engine Schemas & Validation Matrix
+
+The system validates `pricingConfig` against the target service type schema:
+
+| Service Code | Required Fields | Optional Surcharges & Modifiers | Advance Payment Allowed |
+| :--- | :--- | :--- | :--- |
+| `LOCAL` / `LOCAL_RIDE` | `perKmCharge`, `perMinCharge`, `minimumFare` | `waitingChargePerMin`, `waitingChargeAfterMin`, `nightCharge`, `cancellationFee`, `cancellationFeeAfterRides`, `weatherCharge`, `peakHourCharge` | No |
+| `PARCEL` | `perKmCharge`, `perMinCharge`, `minimumFare` | All `LOCAL` fields + `weightSurchargePerKg`, `codCharge` | No |
+| `AIRPORT` | `perKmCharge`, `perMinCharge`, `minimumFare` | All `LOCAL` fields + `airportSurcharge`, `parkingCharge`, `meetAndGreetFee`, `advancePayment` | **Yes** |
+| `OUTSTATION` | `baseFare`, `perKmCharge`, `perMinCharge`, `freeTime`, `driverAllowancePerDay`, `haltCharge`, `extraKmCharge` | `waitingChargePerMin`, `waitingChargeAfterMin`, `nightCharge`, `cancellationFee`, `cancellationFeeAfterRides`, `advancePayment` | **Yes** |
+| `RENTAL` | `packageName`, `packageFare`, `fixedKm`, `fixedHours`, `rateAfterFixedKm`, `rateAfterFixedTime` | `nightCharge`, `cancellationFee`, `cancellationFeeAfterRides`, `weatherCharge`, `peakHourCharge`, `advancePayment` | **Yes** |
+
+### 4. Advance Payment Specification
+Services supporting advance deposits (`RENTAL`, `OUTSTATION`, `AIRPORT`) can configure the `advancePayment` sub-object:
+```json
+{
+  "isEnabled": true,
+  "bookNow": {
+    "type": "PERCENTAGE",
+    "value": 20
+  },
+  "schedule": {
+    "type": "PERCENTAGE",
+    "value": 30
+  }
+}
+```
+- `type`: `FIXED` (flat currency amount) or `PERCENTAGE` (0 to 100%).
+- `bookNow`: Required deposit when booking for immediate pickup.
+- `schedule`: Required deposit when scheduling a ride for later.
+
+### 5. Versioning & Snapshot Audit Trail
+Every update, status change, clone, or restore increments `version` (`version: 1`, `version: 2`, etc.) and automatically records an immutable snapshot in `PricingRuleHistory` with `oldSnapshot` and `newSnapshot` for full regulatory compliance and zero-risk rollbacks.
+
+---
+
+## Role & Web Access Permissions
+
+All endpoints in this module are protected by:
+- `authMiddleware` (Valid Bearer JWT)
+- `requireActiveAccount()`
+- `resolveMerchantContext({ requireContext: true })`
+- `requireMerchantWebAccess()`
+- `requireMerchantAdmin(["MERCHANT_OWNER", "MERCHANT_ADMIN"])`
+- `requireMerchantOperation("PRICING_RULES", operation)` (`read`, `create`, `update`, `delete`)
+
+---
+
+## Exhaustive API Specifications
+
+### 1. Get Pricing Catalog
+
+Returns reference data required to construct and filter pricing rules (countries, states, cities, service types, active vehicle categories, schemas, and supported scopes).
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/pricing/catalog`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `countryId` | `String` | No | `""` | Filters active states and cities for the selected country. |
+| `stateId` | `String` | No | `""` | Filters active cities for the selected state. |
+
+#### Business Logic
+- Queries active countries from `CountryDirectory`.
+- Queries active service types from `ServiceTypeMaster` (ordered by `sortOrder`).
+- Queries active categories from `VehicleCategoryMaster`.
+- Dynamically attaches `serviceFieldSchema` for client-side form rendering.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing catalog fetched successfully",
+  "data": {
+    "item": {
+      "countries": [
+        {
+          "countryId": "cntry-in-001",
+          "name": "India",
+          "code": "IN",
+          "currencyCode": "INR",
+          "currencySymbol": "₹"
+        }
+      ],
+      "states": [
+        {
+          "id": "st-mh-01",
+          "name": "Maharashtra",
+          "code": "MH",
+          "countryId": "cntry-in-001"
+        }
+      ],
+      "cities": [
+        {
+          "id": "ct-mum-01",
+          "name": "Mumbai",
+          "stateId": "st-mh-01",
+          "latitude": 19.076,
+          "longitude": 72.8777,
+          "isActive": true
+        }
+      ],
+      "serviceTypes": [
+        {
+          "id": "srv-loc-01",
+          "name": "Local Ride",
+          "code": "LOCAL",
+          "description": "Point to point city rides",
+          "sortOrder": 1
+        },
+        {
+          "id": "srv-rnt-02",
+          "name": "Hourly Rental",
+          "code": "RENTAL",
+          "description": "Hourly package rentals",
+          "sortOrder": 2
+        }
+      ],
+      "vehicleCategories": [
+        {
+          "id": "cat-sedan-001",
+          "name": "Sedan Prime",
+          "vehicleType": "FOUR_WHEELER"
+        }
+      ],
+      "scopes": ["GLOBAL", "STATE", "CITY"]
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+### 2. Get Pricing Template
+
+Resolves an existing pricing rule or discovers the inherited parent rule (`GLOBAL` → `STATE` → `CITY`) to pre-populate pricing configuration fields for the merchant UI.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/pricing/template`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `scope` | `String` | No | `GLOBAL`, `COUNTRY`, `STATE`, `CITY` | Desired scoping level. |
+| `countryId` | `String` | No | Country ID | Country context. |
+| `stateId` | `String` | No | State ID | Required if scope is `STATE` or `CITY`. |
+| `cityId` | `String` | No | City ID | Required if scope is `CITY`. |
+| `serviceTypeId` | `String` | No | Service Type UUID or code | Target service engine. |
+| `vehicleCategoryId` | `String` | No | Vehicle Category UUID | Vehicle category. |
+| `pricingRuleId` | `String` | No | Pricing Rule UUID | If editing existing rule. |
+| `parentPricingId` | `String` | No | Parent Pricing Rule UUID | Explicit parent inheritance target. |
+
+#### Business Logic
+- If `pricingRuleId` is provided, fetches and returns current configuration.
+- If creating a new rule, resolves parent rule:
+  - If creating `CITY` rule, looks for `STATE` rule first; falls back to `GLOBAL`.
+  - If creating `STATE` rule, looks for `GLOBAL` rule.
+- Returns resolved `pricingConfig`, `serviceFieldSchema`, and `parentPricing` summary.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing details fetched successfully",
+  "data": {
+    "item": {
+      "scope": "CITY",
+      "pricingRule": null,
+      "parentPricing": {
+        "pricingRuleId": "pr-state-9912",
+        "pricingKey": "PR:STATE:cntry-in-001:st-mh-01:NA:srv-loc-01:cat-sedan-001",
+        "scope": "STATE",
+        "version": 1
+      },
+      "pricingConfig": {
+        "perKmCharge": 15,
+        "perMinCharge": 2,
+        "minimumFare": 50,
+        "waitingChargePerMin": 3,
+        "waitingChargeAfterMin": 5,
+        "nightCharge": 20,
+        "cancellationFee": 30,
+        "cancellationFeeAfterRides": 1,
+        "weatherCharge": 0,
+        "peakHourCharge": 10
+      },
+      "scopes": ["GLOBAL", "STATE", "CITY"]
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+### 3. List All Pricing Rules
+
+Fetches a paginated, filterable list of merchant pricing rules.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/pricing/list`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | `1+` | Page number. |
+| `limit` | `Integer` | No | `10` | `1 - 100` | Rules per page. |
+| `search` | `String` | No | `""` | Text | Searches pricingKey, country, state, city, and vehicle category name. |
+| `scope` | `String` | No | `""` | `GLOBAL`, `COUNTRY`, `STATE`, `CITY` | Filters by scope level. |
+| `countryId` | `String` | No | `""` | Country UUID | Geo filter. |
+| `stateId` | `String` | No | `""` | State UUID | Geo filter. |
+| `cityId` | `String` | No | `""` | City UUID | Geo filter. |
+| `serviceTypeId` | `String` | No | `""` | Service Type UUID or code | Service engine filter. |
+| `vehicleCategoryId` | `String` | No | `""` | Category UUID | Vehicle category filter. |
+| `isActive` | `Boolean` | No | `undefined` | `true`, `false` | Active state filter. |
+
+#### Business Logic
+- Scopes strictly to `where: { merchantId }`.
+- Joins `country`, `state`, `city`, `serviceType`, `vehicleCategory`, and `parentPricing`.
+- Returns formatted records sorted by `createdAt: "desc"`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rules fetched successfully",
+  "data": {
+    "items": [
+      {
+        "pricingRuleId": "pr-loc-mum-101",
+        "merchantId": "mer-alpha-123",
+        "pricingKey": "PR:CITY:cntry-in-001:st-mh-01:ct-mum-01:srv-loc-01:cat-sedan-001",
+        "scope": "CITY",
+        "countryId": "cntry-in-001",
+        "stateId": "st-mh-01",
+        "cityId": "ct-mum-01",
+        "serviceTypeId": "srv-loc-01",
+        "vehicleCategoryId": "cat-sedan-001",
+        "parentPricingId": "pr-state-9912",
+        "version": 1,
+        "pricingConfig": {
+          "perKmCharge": 18,
+          "perMinCharge": 2.5,
+          "minimumFare": 60,
+          "waitingChargePerMin": 3,
+          "nightCharge": 25,
+          "cancellationFee": 40
+        },
+        "isActive": true,
+        "createdAt": "2026-03-01T10:00:00.000Z",
+        "updatedAt": "2026-03-01T10:00:00.000Z",
+        "country": {
+          "countryId": "cntry-in-001",
+          "name": "India",
+          "code": "IN",
+          "currencyCode": "INR",
+          "currencySymbol": "₹"
+        },
+        "state": {
+          "id": "st-mh-01",
+          "name": "Maharashtra"
+        },
+        "city": {
+          "id": "ct-mum-01",
+          "name": "Mumbai"
+        },
+        "serviceType": "LOCAL_RIDE",
+        "vehicleCategory": {
+          "id": "cat-sedan-001",
+          "name": "Sedan Prime",
+          "vehicleType": "FOUR_WHEELER"
+        }
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 4. Get Pricing Rule Details
+
+Fetches full configuration, geo masters, parent pricing link, and audit metadata for a specific pricing rule.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/pricing/details/:id`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | Yes | Pricing Rule ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule details fetched successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-loc-mum-101",
+      "merchantId": "mer-alpha-123",
+      "pricingKey": "PR:CITY:cntry-in-001:st-mh-01:ct-mum-01:srv-loc-01:cat-sedan-001",
+      "scope": "CITY",
+      "countryId": "cntry-in-001",
+      "stateId": "st-mh-01",
+      "cityId": "ct-mum-01",
+      "serviceTypeId": "srv-loc-01",
+      "vehicleCategoryId": "cat-sedan-001",
+      "version": 1,
+      "pricingConfig": {
+        "perKmCharge": 18,
+        "perMinCharge": 2.5,
+        "minimumFare": 60,
+        "waitingChargePerMin": 3,
+        "nightCharge": 25,
+        "cancellationFee": 40
+      },
+      "isActive": true,
+      "country": {
+        "name": "India",
+        "currencySymbol": "₹"
+      },
+      "city": {
+        "name": "Mumbai"
+      },
+      "serviceType": "LOCAL_RIDE"
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+### 5. Create Pricing Rule
+
+Creates a new pricing rule for the specified scope (`GLOBAL` / `COUNTRY`, `STATE`, or `CITY`), geo location, service calculation engine, and vehicle category.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/pricing/create`
+
+---
+
+#### Envelope Field Specifications
+
+Every create request wraps the service-specific tariffs inside `pricingConfig` along with the geographic and categorical envelope fields:
+
+| Field | Type | Required | Allowed Enums / Formats | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `scope` | `String` | **Yes** | `GLOBAL`, `COUNTRY`, `STATE`, `CITY` | Geographic tier. Note: `COUNTRY` maps to `GLOBAL`. |
+| `countryId` | `String (UUID)` | **Yes** | Valid `CountryDirectory.countryId` | Country master ID. |
+| `stateId` | `String (UUID)` | Conditional | Valid `State.id` | Required when `scope` is `STATE` or `CITY`. |
+| `cityId` | `String (UUID)` | Conditional | Valid `City.id` | Required when `scope` is `CITY`. Must belong to `stateId`. |
+| `serviceType` | `String` | **Yes** | `LOCAL`, `LOCAL_RIDE`, `PARCEL`, `AIRPORT`, `OUTSTATION`, `RENTAL` | Service engine code (also accepts `serviceTypeId`). |
+| `vehicleCategoryId` | `String (UUID)` | **Yes** | Valid `VehicleCategoryMaster.id` | Vehicle category master ID. |
+| `parentPricingId` | `String (UUID)` | No | Valid `PricingRule.pricingRuleId` | Optional explicit parent rule for tariff inheritance. |
+| `pricingConfig` | `Object` | **Yes** | JSON Object | Service-specific tariffs conforming to the engine schema. |
+| `isActive` | `Boolean` | No | `true`, `false` (Default: `true`) | Initial operational status. |
+| `changeReason` | `String` | No | Text | Justification recorded in `PricingRuleHistory`. |
+
+---
+
+#### Service Engine Specifications & Payloads (All 5 Services)
+
+##### 1. Service: `LOCAL` / `LOCAL_RIDE` (Point-to-Point City Rides)
+
+Standard intra-city rides based on base fare, distance traveled, and trip duration.
+
+###### Request Body
+
+```json
+{
+  "scope": "CITY",
+  "countryId": "cntry-in-001",
+  "stateId": "st-mh-01",
+  "cityId": "ct-mum-01",
+  "serviceType": "LOCAL_RIDE",
+  "vehicleCategoryId": "cat-sedan-001",
+  "pricingConfig": {
+    "perKmCharge": 18,
+    "perMinCharge": 2.5,
+    "minimumFare": 60,
+    "waitingChargePerMin": 3,
+    "waitingChargeAfterMin": 5,
+    "nightCharge": 25,
+    "cancellationFee": 40,
+    "cancellationFeeAfterRides": 1,
+    "weatherCharge": 10,
+    "peakHourCharge": 15
+  },
+  "isActive": true,
+  "changeReason": "Initial launch tariffs for Local rides in Mumbai"
+}
+```
+
+###### `pricingConfig` Field Matrix
+
+| Field | Type | Required | Default | Unit | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `perKmCharge` | `Number` | **Yes** | - | Currency / KM | Rate charged per kilometer traveled. |
+| `perMinCharge` | `Number` | **Yes** | - | Currency / Min | Rate charged per minute of total trip duration. |
+| `minimumFare` | `Number` | **Yes** | - | Currency | Lowest threshold fare; passenger pays at least this amount. |
+| `waitingChargePerMin` | `Number` | No | `0` | Currency / Min | Fee per minute after free waiting threshold expires. |
+| `waitingChargeAfterMin`| `Number` | No | `0` | Minutes | Free waiting time window before driver waiting charges apply. |
+| `nightCharge` | `Number` | No | `0` | Currency | Fixed surcharge added during merchant night hours. |
+| `cancellationFee` | `Number` | No | `0` | Currency | Penalty levied if rider cancels after booking acceptance. |
+| `cancellationFeeAfterRides`| `Number`| No | `0` | Count | Free cancellation allowance before penalty is charged. |
+| `weatherCharge` | `Number` | No | `0` | Currency | Dynamic surcharge applied during rain, storm, or extreme weather. |
+| `peakHourCharge` | `Number` | No | `0` | Currency | High-demand surge fee. |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule created successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-loc-mum-101",
+      "merchantId": "mer-alpha-123",
+      "pricingKey": "PR:CITY:cntry-in-001:st-mh-01:ct-mum-01:srv-loc-01:cat-sedan-001",
+      "scope": "CITY",
+      "countryId": "cntry-in-001",
+      "stateId": "st-mh-01",
+      "cityId": "ct-mum-01",
+      "serviceTypeId": "srv-loc-01",
+      "vehicleCategoryId": "cat-sedan-001",
+      "version": 1,
+      "pricingConfig": {
+        "perKmCharge": 18,
+        "perMinCharge": 2.5,
+        "minimumFare": 60,
+        "waitingChargePerMin": 3,
+        "waitingChargeAfterMin": 5,
+        "nightCharge": 25,
+        "cancellationFee": 40,
+        "cancellationFeeAfterRides": 1,
+        "weatherCharge": 10,
+        "peakHourCharge": 15
+      },
+      "isActive": true,
+      "createdAt": "2026-09-21T13:15:00.000Z",
+      "serviceType": "LOCAL_RIDE"
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+##### 2. Service: `PARCEL` (On-Demand Goods Delivery)
+
+Distance-based courier delivery supporting parcel weight surcharges and cash-on-delivery handling fees.
+
+###### Request Body
+
+```json
+{
+  "scope": "CITY",
+  "countryId": "cntry-in-001",
+  "stateId": "st-mh-01",
+  "cityId": "ct-mum-01",
+  "serviceType": "PARCEL",
+  "vehicleCategoryId": "cat-bike-003",
+  "pricingConfig": {
+    "perKmCharge": 12,
+    "perMinCharge": 1.5,
+    "minimumFare": 40,
+    "waitingChargePerMin": 2,
+    "waitingChargeAfterMin": 5,
+    "nightCharge": 20,
+    "cancellationFee": 30,
+    "cancellationFeeAfterRides": 1,
+    "weatherCharge": 15,
+    "peakHourCharge": 10,
+    "weightSurchargePerKg": 5,
+    "codCharge": 25
+  },
+  "isActive": true,
+  "changeReason": "Mumbai parcel delivery tariffs with COD fee"
+}
+```
+
+###### `pricingConfig` Field Matrix
+
+| Field | Type | Required | Default | Unit | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `perKmCharge` | `Number` | **Yes** | - | Currency / KM | Rate per kilometer for package transit. |
+| `perMinCharge` | `Number` | **Yes** | - | Currency / Min | Rate per minute of transit. |
+| `minimumFare` | `Number` | **Yes** | - | Currency | Base drop tariff minimum. |
+| `weightSurchargePerKg`| `Number`| No | `0` | Currency / KG | Extra fee per kilogram for packages exceeding base weight. |
+| `codCharge` | `Number` | No | `0` | Currency | Surcharge for cash handling and collection services. |
+| `waitingChargePerMin` | `Number` | No | `0` | Currency / Min | Loading / unloading delay fee per minute. |
+| `waitingChargeAfterMin`| `Number`| No | `0` | Minutes | Free loading window. |
+| `nightCharge` | `Number` | No | `0` | Currency | Night dispatch fee. |
+| `cancellationFee` | `Number` | No | `0` | Currency | Cancellation penalty. |
+| `cancellationFeeAfterRides`| `Number`| No | `0` | Count | Free cancellation count. |
+| `weatherCharge` | `Number` | No | `0` | Currency | Rain / weather delivery hazard fee. |
+| `peakHourCharge` | `Number` | No | `0` | Currency | High-volume delivery surge fee. |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule created successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-pcl-mum-102",
+      "merchantId": "mer-alpha-123",
+      "pricingKey": "PR:CITY:cntry-in-001:st-mh-01:ct-mum-01:srv-pcl-03:cat-bike-003",
+      "scope": "CITY",
+      "version": 1,
+      "pricingConfig": {
+        "perKmCharge": 12,
+        "perMinCharge": 1.5,
+        "minimumFare": 40,
+        "weightSurchargePerKg": 5,
+        "codCharge": 25,
+        "waitingChargePerMin": 2,
+        "waitingChargeAfterMin": 5,
+        "nightCharge": 20,
+        "cancellationFee": 30,
+        "weatherCharge": 15,
+        "peakHourCharge": 10
+      },
+      "isActive": true,
+      "createdAt": "2026-09-21T13:15:00.000Z",
+      "serviceType": "PARCEL"
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+##### 3. Service: `AIRPORT` (Dedicated Terminal Transfer)
+
+Specialized airport transfers featuring toll/parking fees, driver meet-and-greet surcharges, and advance booking deposit policies.
+
+###### Request Body
+
+```json
+{
+  "scope": "CITY",
+  "countryId": "cntry-in-001",
+  "stateId": "st-mh-01",
+  "cityId": "ct-mum-01",
+  "serviceType": "AIRPORT",
+  "vehicleCategoryId": "cat-sedan-001",
+  "pricingConfig": {
+    "perKmCharge": 22,
+    "perMinCharge": 3,
+    "minimumFare": 150,
+    "waitingChargePerMin": 4,
+    "waitingChargeAfterMin": 15,
+    "nightCharge": 50,
+    "cancellationFee": 100,
+    "cancellationFeeAfterRides": 0,
+    "airportSurcharge": 120,
+    "parkingCharge": 100,
+    "meetAndGreetFee": 150,
+    "weatherCharge": 20,
+    "peakHourCharge": 50,
+    "advancePayment": {
+      "isEnabled": true,
+      "bookNow": {
+        "type": "PERCENTAGE",
+        "value": 30
+      },
+      "schedule": {
+        "type": "PERCENTAGE",
+        "value": 50
+      }
+    }
+  },
+  "isActive": true,
+  "changeReason": "Mumbai International Airport (BOM) dedicated terminal transfer rates"
+}
+```
+
+###### `pricingConfig` Field Matrix
+
+| Field | Type | Required | Default | Unit | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `perKmCharge` | `Number` | **Yes** | - | Currency / KM | Terminal transfer distance rate. |
+| `perMinCharge` | `Number` | **Yes** | - | Currency / Min | Transfer duration rate. |
+| `minimumFare` | `Number` | **Yes** | - | Currency | Minimum fare threshold for airport trips. |
+| `airportSurcharge` | `Number` | No | `0` | Currency | Regulatory airport authority toll / entry fee. |
+| `parkingCharge` | `Number` | No | `0` | Currency | Designated airport terminal parking slip fee. |
+| `meetAndGreetFee` | `Number` | No | `0` | Currency | Premium chauffeur arrival placard & luggage assistance service. |
+| `waitingChargePerMin`| `Number`| No | `0` | Currency / Min | Flight delay waiting fee per minute. |
+| `waitingChargeAfterMin`| `Number`| No | `0` | Minutes | Extended courtesy pickup window (e.g., 15 mins). |
+| `nightCharge` | `Number` | No | `0` | Currency | Midnight airport transit fee. |
+| `cancellationFee` | `Number` | No | `0` | Currency | No-show / late cancellation penalty. |
+| `advancePayment` | `Object` | No | `null` | Sub-Object | Mandatory advance deposit configuration (`bookNow`, `schedule`). |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule created successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-apt-mum-103",
+      "merchantId": "mer-alpha-123",
+      "pricingKey": "PR:CITY:cntry-in-001:st-mh-01:ct-mum-01:srv-apt-04:cat-sedan-001",
+      "scope": "CITY",
+      "version": 1,
+      "pricingConfig": {
+        "perKmCharge": 22,
+        "perMinCharge": 3,
+        "minimumFare": 150,
+        "airportSurcharge": 120,
+        "parkingCharge": 100,
+        "meetAndGreetFee": 150,
+        "advancePayment": {
+          "isEnabled": true,
+          "bookNow": {
+            "type": "PERCENTAGE",
+            "value": 30
+          },
+          "schedule": {
+            "type": "PERCENTAGE",
+            "value": 50
+          }
+        }
+      },
+      "isActive": true,
+      "createdAt": "2026-09-21T13:15:00.000Z",
+      "serviceType": "AIRPORT"
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+##### 4. Service: `OUTSTATION` (Inter-City & Multi-Day Travel)
+
+Long-distance highway travel incorporating fixed base fare, free time allowance, driver daily allowances, overnight halt fees, and advance deposits.
+
+###### Request Body
+
+```json
+{
+  "scope": "STATE",
+  "countryId": "cntry-in-001",
+  "stateId": "st-mh-01",
+  "serviceType": "OUTSTATION",
+  "vehicleCategoryId": "cat-sedan-001",
+  "pricingConfig": {
+    "baseFare": 2500,
+    "perKmCharge": 14,
+    "perMinCharge": 0,
+    "freeTime": 60,
+    "driverAllowancePerDay": 400,
+    "haltCharge": 500,
+    "extraKmCharge": 16,
+    "waitingChargePerMin": 2.5,
+    "waitingChargeAfterMin": 15,
+    "nightCharge": 250,
+    "cancellationFee": 250,
+    "cancellationFeeAfterRides": 0,
+    "advancePayment": {
+      "isEnabled": true,
+      "bookNow": {
+        "type": "PERCENTAGE",
+        "value": 20
+      },
+      "schedule": {
+        "type": "FIXED",
+        "value": 500
+      }
+    }
+  },
+  "isActive": true,
+  "changeReason": "Statewide outstation inter-city base tariffs"
+}
+```
+
+###### `pricingConfig` Field Matrix
+
+| Field | Type | Required | Default | Unit | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `baseFare` | `Number` | **Yes** | - | Currency | Upfront minimum trip booking commitment. |
+| `perKmCharge` | `Number` | **Yes** | - | Currency / KM | Standard highway kilometer rate. |
+| `perMinCharge` | `Number` | **Yes** | - | Currency / Min | In-transit duration rate (frequently `0` for outstation). |
+| `freeTime` | `Number` | **Yes** | - | Minutes | Courtesy duration included in base fare. |
+| `driverAllowancePerDay`| `Number`| **Yes** | - | Currency / Day | Driver food and daily subsistence allowance. |
+| `haltCharge` | `Number` | **Yes** | - | Currency / Night| Overnight vehicle halt / parking fee. |
+| `extraKmCharge` | `Number` | **Yes** | - | Currency / KM | Higher penalty tariff applied if rider exceeds agreed mileage. |
+| `waitingChargePerMin` | `Number` | No | `0` | Currency / Min | Mid-journey passenger halt waiting fee. |
+| `nightCharge` | `Number` | No | `0` | Currency | Highway night driving surcharge (11 PM - 5 AM). |
+| `cancellationFee` | `Number` | No | `0` | Currency | Outstation booking cancellation penalty. |
+| `advancePayment` | `Object` | No | `null` | Sub-Object | Mandatory security deposit for vehicle hold. |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule created successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-ost-mh-104",
+      "merchantId": "mer-alpha-123",
+      "pricingKey": "PR:STATE:cntry-in-001:st-mh-01:NA:srv-ost-05:cat-sedan-001",
+      "scope": "STATE",
+      "version": 1,
+      "pricingConfig": {
+        "baseFare": 2500,
+        "perKmCharge": 14,
+        "perMinCharge": 0,
+        "freeTime": 60,
+        "driverAllowancePerDay": 400,
+        "haltCharge": 500,
+        "extraKmCharge": 16,
+        "advancePayment": {
+          "isEnabled": true,
+          "bookNow": {
+            "type": "PERCENTAGE",
+            "value": 20
+          },
+          "schedule": {
+            "type": "FIXED",
+            "value": 500
+          }
+        }
+      },
+      "isActive": true,
+      "createdAt": "2026-09-21T13:15:00.000Z",
+      "serviceType": "OUTSTATION"
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+##### 5. Service: `RENTAL` (Hourly / Kilometric Packages)
+
+Fixed-block packages (e.g., 4 Hours / 40 KM, 8 Hours / 80 KM) with explicit overage rates per extra kilometer and extra minute, plus advance payment configuration.
+
+###### Request Body
+
+```json
+{
+  "scope": "CITY",
+  "countryId": "cntry-in-001",
+  "stateId": "st-mh-01",
+  "cityId": "ct-mum-01",
+  "serviceType": "RENTAL",
+  "vehicleCategoryId": "cat-suv-002",
+  "pricingConfig": {
+    "packageName": "4 Hours / 40 KM Package",
+    "packageFare": 1200,
+    "fixedKm": 40,
+    "fixedHours": 4,
+    "rateAfterFixedKm": 22,
+    "rateAfterFixedTime": 4,
+    "nightCharge": 200,
+    "cancellationFee": 150,
+    "cancellationFeeAfterRides": 0,
+    "weatherCharge": 50,
+    "peakHourCharge": 100,
+    "advancePayment": {
+      "isEnabled": true,
+      "bookNow": {
+        "type": "PERCENTAGE",
+        "value": 25
+      },
+      "schedule": {
+        "type": "PERCENTAGE",
+        "value": 50
+      }
+    }
+  },
+  "isActive": true,
+  "changeReason": "4 Hour 40 KM SUV hourly rental package for Mumbai"
+}
+```
+
+###### `pricingConfig` Field Matrix
+
+| Field | Type | Required | Default | Unit | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `packageName` | `String` | **Yes** | - | Text | Display title of the package (e.g., "4 Hours / 40 KM Package"). |
+| `packageFare` | `Number` | **Yes** | - | Currency | Lump-sum package fee. |
+| `fixedKm` | `Number` | **Yes** | - | Kilometers | Free distance bundled into the package. |
+| `fixedHours` | `Number` | **Yes** | - | Hours | Free duration bundled into the package (also accepts `fixedMinutes`). |
+| `rateAfterFixedKm` | `Number` | **Yes** | - | Currency / KM | Surcharge per additional kilometer traveled beyond `fixedKm`. |
+| `rateAfterFixedTime`| `Number`| **Yes** | - | Currency / Min | Surcharge per additional minute elapsed beyond `fixedHours`. |
+| `nightCharge` | `Number` | No | `0` | Currency | Overnight package extension fee. |
+| `cancellationFee` | `Number` | No | `0` | Currency | Late package booking cancellation penalty. |
+| `cancellationFeeAfterRides`| `Number`| No | `0` | Count | Free cancellation count allowance. |
+| `weatherCharge` | `Number` | No | `0` | Currency | Severe weather package surcharge. |
+| `peakHourCharge` | `Number` | No | `0` | Currency | Weekend / festive rush hour surcharge. |
+| `advancePayment` | `Object` | No | `null` | Sub-Object | Mandatory advance deposit configuration (`bookNow`, `schedule`). |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule created successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-rnt-mum-105",
+      "merchantId": "mer-alpha-123",
+      "pricingKey": "PR:CITY:cntry-in-001:st-mh-01:ct-mum-01:srv-rnt-02:cat-suv-002",
+      "scope": "CITY",
+      "version": 1,
+      "pricingConfig": {
+        "packageName": "4 Hours / 40 KM Package",
+        "packageFare": 1200,
+        "fixedKm": 40,
+        "fixedHours": 4,
+        "rateAfterFixedKm": 22,
+        "rateAfterFixedTime": 4,
+        "advancePayment": {
+          "isEnabled": true,
+          "bookNow": {
+            "type": "PERCENTAGE",
+            "value": 25
+          },
+          "schedule": {
+            "type": "PERCENTAGE",
+            "value": 50
+          }
+        }
+      },
+      "isActive": true,
+      "createdAt": "2026-09-21T13:15:00.000Z",
+      "serviceType": "RENTAL"
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+#### Detailed Business Logic & Validation Flow
+
+1. **Merchant Scoping**: Injects `merchantId` from session context (`req.merchantId`). Rejects without valid merchant token.
+2. **Service Type Resolution**:
+   - Accepts either service code (e.g. `LOCAL_RIDE` → resolves to `LOCAL`) or explicit `serviceTypeId`.
+   - Fetches active record from `ServiceTypeMaster`.
+3. **Geographic Master Validation**:
+   - `countryId`: Verifies record exists and is active in `CountryDirectory`.
+   - `stateId`: Required if `scope === "STATE"` or `"CITY"`. Verifies state belongs to `countryId`.
+   - `cityId`: Required if `scope === "CITY"`. Verifies city belongs to `stateId`.
+4. **Category Master Validation**:
+   - Verifies `vehicleCategoryId` in `VehicleCategoryMaster`. Checks merchant-specific active status override.
+5. **Parent Pricing Inheritance**:
+   - Resolves inherited baseline config from parent tiers if present (`GLOBAL` → `STATE` → `CITY`).
+6. **Advance Payment Whitelist**:
+   - If `advancePayment` is provided in `pricingConfig`, strictly verifies that the service code is in `["RENTAL", "OUTSTATION", "AIRPORT"]`. If supplied for `LOCAL` or `PARCEL`, rejects with 400 error.
+7. **Schema & Numeric Validation**:
+   - Verifies all required fields for the specific service engine exist and are non-negative numbers.
+8. **Duplicate Pricing Key Prevention**:
+   - Checks composite key collision under `where: duplicateWhere`. Rejects with `Pricing rule already exists`.
+9. **Atomic Persistence & Audit Trail**:
+   - Creates `PricingRule` with `version: 1`.
+   - Creates `PricingRuleHistory` with `changeType: "CREATE"`, `oldSnapshot: {}`, and `newSnapshot: fmt(created)`.
+   - Logs `CREATE_PRICING` audit event into `MerchantAuditLog`.
+
+
+---
+
+### 6. Update Pricing Rule
+
+Modifies tariffs, fees, or advance payment policies. Increments rule version and logs audit snapshot.
+
+- **Method**: `PUT`
+- **Path**: `/v1/merchant/pricing/update/:id`
+
+#### Request Body
+
+```json
+{
+  "pricingConfig": {
+    "perKmCharge": 19.5,
+    "perMinCharge": 2.5,
+    "minimumFare": 65,
+    "waitingChargePerMin": 3.5,
+    "nightCharge": 30,
+    "cancellationFee": 50
+  },
+  "changeReason": "Monsoon fare adjustment"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `pricingConfig` | `Object` | **Yes** | Updated configuration values. |
+| `isActive` | `Boolean` | No | Active status toggle. |
+| `changeReason` | `String` | No | Reason documented in history. |
+
+#### Business Logic
+- Scopes lookup to `pricingRuleId` and `merchantId`.
+- Scope cannot be altered after creation (immutable).
+- Increments `version: existing.version + 1`.
+- Creates `PricingRuleHistory` entry with `changeType: "UPDATE"`, recording `oldSnapshot` and `newSnapshot`.
+- Emits `UPDATE_PRICING` audit log.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule updated successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-loc-mum-101",
+      "version": 2,
+      "pricingConfig": {
+        "perKmCharge": 19.5,
+        "perMinCharge": 2.5,
+        "minimumFare": 65,
+        "waitingChargePerMin": 3.5,
+        "nightCharge": 30,
+        "cancellationFee": 50
+      },
+      "isActive": true
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+### 7. Change Pricing Rule Status
+
+Enables or disables a pricing rule.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/pricing/status/:id`
+
+#### Request Body
+
+```json
+{
+  "isActive": false,
+  "changeReason": "Temporarily suspended for holiday schedule"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `isActive` | `Boolean` | **Yes** | New active status. |
+| `changeReason` | `String` | No | Reason for audit trail. |
+
+#### Business Logic
+- Increments version and writes snapshot to `PricingRuleHistory` with `changeType: "STATUS_CHANGE"`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule status updated successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-loc-mum-101",
+      "version": 3,
+      "isActive": false
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+### 8. Delete Pricing Rule
+
+Permanently removes a pricing rule.
+
+- **Method**: `DELETE`
+- **Path**: `/v1/merchant/pricing/delete/:id`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | Yes | Pricing Rule ID. |
+
+#### Business Logic
+- Verifies rule belongs to the merchant.
+- Records `DELETE_PRICING` audit trail before deleting.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule deleted successfully",
+  "data": {
+    "item": {},
+    "summary": null
+  }
+}
+```
+
+---
+
+### 9. Get Pricing Change History
+
+Retrieves the paginated audit timeline of all modifications made to a pricing rule.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/pricing/history/:pricingRuleId`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | Page number. |
+| `limit` | `Integer` | No | `10` | Entries per page. |
+
+#### Business Logic
+- Queries `PricingRuleHistory` where `pricingRuleId`.
+- Ordered by `createdAt: "desc"`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing history fetched successfully",
+  "data": {
+    "items": [
+      {
+        "pricingRuleHistoryId": "hist-v2-001",
+        "pricingRuleId": "pr-loc-mum-101",
+        "version": 2,
+        "changeType": "UPDATE",
+        "changeReason": "Monsoon fare adjustment",
+        "changedBy": "usr-admin-01",
+        "createdAt": "2026-06-01T12:00:00.000Z"
+      },
+      {
+        "pricingRuleHistoryId": "hist-v1-001",
+        "pricingRuleId": "pr-loc-mum-101",
+        "version": 1,
+        "changeType": "CREATE",
+        "changeReason": "Initial launch tariffs for Mumbai city",
+        "changedBy": "usr-admin-01",
+        "createdAt": "2026-03-01T10:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 2,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 10. Get Pricing History Details
+
+Inspects before-and-after configuration snapshots for a specific historical version.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/pricing/history/details/:historyId`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `historyId` | `String (UUID)` | Yes | History entry ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing history details fetched successfully",
+  "data": {
+    "item": {
+      "pricingRuleHistoryId": "hist-v2-001",
+      "pricingRuleId": "pr-loc-mum-101",
+      "version": 2,
+      "changeType": "UPDATE",
+      "changeReason": "Monsoon fare adjustment",
+      "oldSnapshot": {
+        "pricingConfig": {
+          "perKmCharge": 18,
+          "perMinCharge": 2.5,
+          "minimumFare": 60
+        }
+      },
+      "newSnapshot": {
+        "pricingConfig": {
+          "perKmCharge": 19.5,
+          "perMinCharge": 2.5,
+          "minimumFare": 65
+        }
+      },
+      "createdAt": "2026-06-01T12:00:00.000Z"
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+### 11. Restore Pricing Rule from History (Rollback)
+
+Restores the configuration snapshot from any previous historical version.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/pricing/restore/:historyId`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `historyId` | `String (UUID)` | Yes | ID of the historical snapshot to restore. |
+
+#### Business Logic
+1. Loads the historical record and verifies merchant ownership.
+2. Extracts configuration snapshot (`oldSnapshot` or `newSnapshot`).
+3. Re-validates masters and recalculated pricing key.
+4. Updates active pricing rule, bumping version (`version: current.version + 1`).
+5. Appends a new `PricingRuleHistory` record with `changeType: "RESTORE"`.
+6. Logs `RESTORE_PRICING` audit event.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pricing rule restored successfully",
+  "data": {
+    "item": {
+      "pricingRuleId": "pr-loc-mum-101",
+      "version": 4,
+      "pricingConfig": {
+        "perKmCharge": 18,
+        "perMinCharge": 2.5,
+        "minimumFare": 60
+      },
+      "isActive": true
+    },
+    "summary": null
+  }
+}
+```
+
+---
+
+### 12. Get Rental Packages Catalog
+
+Discovers and formats all active `RENTAL` pricing rules into booking packages filtered by the merchant's active vehicle categories.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/pricing/rental-packages`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `vehicleCategoryId` | `String` | No | `""` | Filters packages for a specific vehicle category. |
+| `stateId` | `String` | No | `""` | State geo filter. |
+| `cityId` | `String` | No | `""` | City geo filter. |
+| `search` | `String` | No | `""` | Searches package name, city, state, or duration. |
+
+#### Business Logic
+1. Fetches merchant's active categories (de-duplicated against global master).
+2. Queries all active `PricingRule` records where `serviceType.code === "RENTAL"` matching active category IDs.
+3. Formats rules into structured package cards (`fixedHours`, `fixedKm`, `packageFare`, `rateAfterFixedKm`, `rateAfterFixedTime`).
+4. Performs in-memory filtering for partial search matches.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Rental packages retrieved successfully",
+  "data": [
+    {
+      "pricingRuleId": "pr-rnt-01",
+      "packageName": "4 Hours / 40 KM Package",
+      "packageFare": 1200,
+      "fixedKm": 40,
+      "fixedHours": 4,
+      "rateAfterFixedKm": 22,
+      "rateAfterFixedTime": 4,
+      "vehicleCategory": {
+        "id": "cat-suv-002",
+        "name": "SUV XL"
+      },
+      "cityId": "ct-mum-01",
+      "stateId": "st-mh-01",
+      "cityName": "Mumbai",
+      "stateName": "Maharashtra"
+    },
+    {
+      "pricingRuleId": "pr-rnt-02",
+      "packageName": "8 Hours / 80 KM Package",
+      "packageFare": 2200,
+      "fixedKm": 80,
+      "fixedHours": 8,
+      "rateAfterFixedKm": 20,
+      "rateAfterFixedTime": 3.5,
+      "vehicleCategory": {
+        "id": "cat-sedan-001",
+        "name": "Sedan Prime"
+      },
+      "cityId": "ct-mum-01",
+      "stateId": "st-mh-01",
+      "cityName": "Mumbai",
+      "stateName": "Maharashtra"
+    }
+  ]
+}
+```

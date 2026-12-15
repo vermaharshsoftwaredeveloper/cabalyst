@@ -1,0 +1,24 @@
+export const planNameRequiredMessage = "Plan name is required";
+export const planSlugRequiredMessage = "Plan slug is required";
+export const planPriceRequiredMessage = "Plan price is required";
+export const planDurationRequiredMessage = "Plan duration in days is required";
+export const planServicesRequiredMessage = "Included services list is required";
+export const planServicesFormatMessage = "Services must be an array of valid merchant service feature keys";
+export const planAlreadyExistsMessage = "SaaS Plan with this name or slug already exists";
+export const planNotFoundMessage = "SaaS Plan not found";
+export const planCreatedSuccessMessage = "SaaS Plan created successfully";
+export const planUpdatedSuccessMessage = "SaaS Plan updated successfully";
+export const planDetailSuccessMessage = "SaaS Plan details fetched successfully";
+export const planListSuccessMessage = "SaaS Plans list fetched successfully";
+export const planStatusToggleSuccessMessage = "SaaS Plan status toggled successfully";
+export const planDeletedSuccessMessage = "SaaS Plan deleted successfully";
+export const merchantSubscriptionSuccessMessage = "Merchant subscription activated successfully";
+export const merchantSubscriptionNotFoundMessage = "No active subscription found for this merchant";
+export const merchantSubscriptionDetailsSuccessMessage = "Merchant subscription details fetched successfully";
+export const tokensPurchasedSuccessMessage = "Tokens purchased successfully";
+export const planExpiredNoTokenPurchaseMessage = "Cannot purchase tokens when there is no active subscription";
+export const invalidTokenQuantityMessage = "Token quantity must be a positive integer";
+export const tokenTypeRequiredMessage = "Token type (SMS or GOOGLE) is required";
+export const merchantSubscriptionHistorySuccessMessage = "Merchant subscription history fetched successfully";
+export const merchantSubscriptionInvoiceNotFoundMessage = "Subscription invoice not found";
+

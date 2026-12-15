@@ -1,0 +1,406 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Auth" />
+
+# Driver Mobile App Authentication & Identity Management
+
+The **Driver Authentication Module** governs mobile application access for fleet drivers. It provides enterprise security mechanisms including mobile SMS phone OTP via Firebase, fast developer test authentication, email/password credentials, single-session concurrency controls, and a multi-step password recovery lifecycle.
+
+---
+
+## Architectural Gates & Security Policies
+
+Driver mobile authentication routes under `/v1/auth` and `/v1/driver/register` adhere to strict tenancy and role-based policies:
+- **Role Isolation:** Authentication is strictly scoped to the `DRIVER` role. Requests attempting to access consumer or administrative roles are rejected with `403 Forbidden`.
+- **Multi-Tenant Context:** Driver accounts are scoped to their operating fleet tenant (`merchantId`). Tenant identity is resolved from the `x-merchant-id` request header or multi-tenant route prefixes (`/v1/:merchantId/auth/...`).
+- **Single-Session Enforcement:** Concurrency controls invalidate prior active session tokens upon new device sign-ins, dispatching socket events (`notifySessionsReplaced`) to disconnect previous mobile devices.
+- **Active Account Gatekeeper:** Inactive, suspended, or blocked driver accounts are blocked at middleware boundaries with `403 Forbidden`.
+
+---
+
+## 1. Driver Onboarding & Registration
+
+### 1.1 Driver Self-Registration
+
+`POST /v1/driver/register`
+
+Initializes a new driver account and driver profile, capturing personal demographics, operating city, and referral attribution.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "firstName": "Vikram",
+  "lastName": "Singh",
+  "profilePic": "https://assets.metrofleet.com/drivers/vikram_profile.jpg",
+  "dateOfBirth": "1991-08-15",
+  "gender": "MALE",
+  "phoneNo": "9876543210",
+  "countryCode": "+91",
+  "email": "vikram.singh@example.com",
+  "password": "Driver@123",
+  "cityId": "city_delhi_01",
+  "merchantId": "mer_491823aabbcc",
+  "merchantCode": "METRODELHI",
+  "referredByCode": "DRV8812"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `firstName` | `string` | **Required** | None | Min: 1 char | Driver legal first name. |
+| `lastName` | `string` | **Required** | None | Min: 1 char | Driver surname. |
+| `profilePic` | `string` | **Required** | None | Valid HTTPS URL | Driver photograph avatar image URL. |
+| `dateOfBirth` | `string` | **Required** | None | ISO Date (`YYYY-MM-DD`) | Driver date of birth (must be 18+ years old). |
+| `gender` | `string` | **Required** | None | `MALE`, `FEMALE`, `OTHER` | Gender identification. |
+| `phoneNo` | `string` | **Required** | None | 10 digits | Driver mobile telephone number. |
+| `countryCode` | `string` | **Required** | None | E.164 country code (e.g. `+91`) | International dialing prefix. |
+| `password` | `string` | **Required** | None | Min: 6 chars | Driver account authentication password (hashed with bcrypt). Enables email-password login. |
+| `email` | `string` | Optional | None | Valid email format | Contact email address used for sign-in. |
+| `cityId` | `string` | Optional | None | City UUID | Primary assigned operating city hub. |
+| `merchantId` | `string` | Optional | None | Merchant UUID | Tenant organization identifier. |
+| `merchantCode` | `string` | Optional | None | Alphanumeric slug | Merchant identification code. |
+| `referredByCode` | `string` | Optional | None | Alphanumeric | Referral code of an existing driver or promoter. |
+
+#### Business Logic
+- Validates payload against `registerDriverSchema` (Zod schema).
+- Hashes `password` using `bcrypt.hash(password, 10)` and stores it in the `User` table with `provider = 'EMAIL'`.
+- Checks phone number and email uniqueness across `User` and `DriverProfile` tables.
+- **Tenant Scoping:** Resolves merchant context via `merchantId` or `merchantCode`.
+- **Referral Loop:** If `referredByCode` is present, validates code validity and ensures referrer belongs to the same tenant.
+- Generates a unique sequential driver display ID (e.g. `D001`, `D002`) and referral code.
+- Creates `User` with role `DRIVER` and `DriverProfile` with `status = 'INACTIVE'` and `onboardingStatus = 'PERSONAL'` in a database transaction.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Driver registered successfully.",
+  "data": {
+    "uid": "usr_drv_881923aabbcc",
+    "displayId": "D001",
+    "email": "vikram.singh@example.com",
+    "phoneNo": "9876543210",
+    "countryCode": "+91",
+    "userRole": "DRIVER",
+    "merchantId": "mer_491823aabbcc",
+    "referralCode": "VIKR991",
+    "driverProfile": {
+      "driverId": "usr_drv_881923aabbcc",
+      "firstName": "Vikram",
+      "lastName": "Singh",
+      "gender": "MALE",
+      "dateOfBirth": "1991-08-15T00:00:00.000Z",
+      "profilePic": "https://assets.metrofleet.com/drivers/vikram_profile.jpg",
+      "status": "INACTIVE",
+      "onboardingStatus": "PERSONAL",
+      "isOnline": false,
+      "isAvailable": false,
+      "cityId": "city_delhi_01",
+      "city": {
+        "id": "city_delhi_01",
+        "name": "Delhi NCR"
+      }
+    }
+  }
+}
+```
+
+---
+
+## 2. Driver Sign-In APIs
+
+### 2.1 Email & Password Sign-In
+
+`POST /v1/auth/signin-email`
+
+Authenticates an existing driver using registered email address and credentials, issuing a scoped JWT session token.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "vikram.singh@example.com",
+  "password": "DriverSecret@123"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `email` | `string` | **Required** | None | Valid email | Registered driver email address. |
+| `password` | `string` | **Required** | None | Min: 6 chars | Account access password. |
+
+#### Business Logic
+- Validates credentials using `bcrypt.compare`.
+- Verifies user role is `DRIVER`.
+- Enforces active tenant matching `x-merchant-id` header or URL tenant prefix.
+- Issues JWT bearer token and tracks active session in `UserSession`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "User signed in successfully.",
+  "data": {
+    "user": {
+      "uid": "usr_drv_881923aabbcc",
+      "displayId": "D001",
+      "email": "vikram.singh@example.com",
+      "phoneNo": "9876543210",
+      "userRole": "DRIVER",
+      "merchantId": "mer_491823aabbcc"
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOiJ1c3JfZHJ2Xzg4MTkyM2FhYmJjYyIsInJvbGUiOiJEUklWRVIifQ..."
+  }
+}
+```
+
+---
+
+### 2.2 Firebase Phone OTP Sign-In
+
+`POST /v1/auth/phone/firebase-signin`
+
+Authenticates a driver using a verified Firebase Phone Authentication ID token.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "idToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ij...",
+  "role": "DRIVER"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `idToken` | `string` | **Required** | Valid Firebase JWT | ID Token generated upon SMS OTP verification on the client device. |
+| `role` | `string` | **Required** | `DRIVER` | Role discriminator for driver app session. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "User authenticated successfully.",
+  "data": {
+    "user": {
+      "uid": "usr_drv_881923aabbcc",
+      "displayId": "D001",
+      "phoneNo": "9876543210",
+      "userRole": "DRIVER",
+      "merchantId": "mer_491823aabbcc"
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+  }
+}
+```
+
+---
+
+### 2.3 Development & QA Test Login
+
+`POST /v1/auth/phone/test-login`
+
+Bypasses third-party SMS OTP gateways in non-production environments for testing and automated QA.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "phoneNo": "9876543210",
+  "role": "DRIVER"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Test login successful.",
+  "data": {
+    "user": {
+      "uid": "usr_drv_881923aabbcc",
+      "phoneNo": "9876543210",
+      "userRole": "DRIVER"
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+  }
+}
+```
+
+---
+
+## 3. Password Recovery & Security APIs
+
+### 3.1 Forgot Password — Step 1: Request OTP
+
+`POST /v1/auth/forgot-password`
+
+Dispatches a 6-digit one-time password to the driver's registered email address to initiate password recovery.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "vikram.singh@example.com"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email | Driver registered email address. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "OTP has been sent to your email address.",
+  "data": {
+    "sessionToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzZXNzaW9uSWQiOiJzZXNzX290cF8xMjM0NTYifQ...",
+    "expiresIn": 600
+  }
+}
+```
+
+---
+
+### 3.2 Forgot Password — Step 2: Verify OTP
+
+`POST /v1/auth/verify-otp`
+
+Validates the received 6-digit OTP code against the active reset session token.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "sessionToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzZXNzaW9uSWQiOiJzZXNzX290cF8xMjM0NTYifQ...",
+  "otp": "482910"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `sessionToken` | `string` | **Required** | Signed JWT | Session token returned from Step 1. |
+| `otp` | `string` | **Required** | 6 numeric digits | OTP received via email. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "OTP verified successfully.",
+  "data": {
+    "resetToken": "rst_tok_9918237401928401",
+    "expiresIn": 900
+  }
+}
+```
+
+---
+
+### 3.3 Forgot Password — Step 3: Reset Password
+
+`POST /v1/auth/reset-password`
+
+Applies the new account password using the verified single-use reset token.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "token": "rst_tok_9918237401928401",
+  "newPassword": "NewDriverPassword@789",
+  "confirmPassword": "NewDriverPassword@789"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Password reset successfully.",
+  "data": null
+}
+```
+
+---
+
+### 3.4 Authenticated Change Password
+
+`POST /v1/auth/change-password`
+
+Allows an active, logged-in driver to change their account password.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "currentPassword": "NewDriverPassword@789",
+  "newPassword": "SecureDriverSecret@999",
+  "confirmPassword": "SecureDriverSecret@999"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `currentPassword` | `string` | **Required** | Min: 1 char | Driver active password. |
+| `newPassword` | `string` | **Required** | Min: 6 chars | Desired new password (must differ from current password). |
+| `confirmPassword` | `string` | Optional | Must match `newPassword` | Password confirmation check. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Password changed successfully.",
+  "data": null
+}
+```
+
+---
+
+## 4. Session Termination
+
+### 4.1 Driver Sign Out
+
+`POST /v1/auth/signout`
+
+Invalidates the active driver session token and revokes access across cached application gates.
+
+#### Headers
+- `Authorization: Bearer <DRIVER_JWT_TOKEN>`
+
+#### Request Body
+None.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Signed out successfully.",
+  "data": null
+}
+```

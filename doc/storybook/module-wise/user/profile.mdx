@@ -1,0 +1,604 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Profile" />
+
+# Passenger Profile, Account & Safety Management
+
+The **Passenger Profile Module** orchestrates KYC onboarding, personal coordinates, SOS emergency contacts, notification preferences, Firebase Cloud Messaging push device bindings, and self-service account deletion and restoration lifecycles.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+Endpoints under `/v1/passenger`, `/v1/user`, and `/v1/profile` are secured by enterprise policies:
+- `firebaseAuthMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts authenticated `req.user`.
+- `requireAnyRole(['PASSENGER'])`: Enforces role-based isolation, rejecting non-passenger tokens.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant scoping.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS plan entitles mobile application passenger access.
+
+---
+
+## 1. Onboarding & Profile Management APIs
+
+### 1.1 Passenger KYC Onboarding
+
+`POST /v1/passenger/onboard`
+
+Initializes passenger KYC identity immediately following initial phone or email authentication. Accepts personal information, city location, and optional referral attribution.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "firstName": "Aditi",
+  "lastName": "Rao",
+  "gender": "FEMALE",
+  "email": "aditi.rao@example.com",
+  "profilePic": "https://assets.metrofleet.com/passengers/aditi.jpg",
+  "cityId": "city_delhi_01",
+  "referredByCode": "SUMIT4812"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `firstName` | `string` | **Required** | Min: 1 char | Passenger legal first name. |
+| `lastName` | `string` | Optional | Free text | Passenger surname. |
+| `gender` | `string` | Optional | `MALE`, `FEMALE`, `OTHER` | Gender identification. |
+| `email` | `string` | Optional | Valid email format | Secondary personal contact email. |
+| `profilePic` | `string` | Optional | Valid HTTPS URL | Profile avatar image URL. |
+| `cityId` | `string` | Optional | City UUID | Primary residential or home operating city. |
+| `referredByCode` | `string` | Optional | Alphanumeric | Word-of-mouth referral code provided by another passenger or driver. |
+
+#### Business Logic
+- Queries `PassengerProfile` by `userId`. If onboarding has already been executed, returns `400 Bad Request` (`"Passenger onboarding already completed"`).
+- Validates payload with Zod schema (`passengerOnboardingSchema`).
+- **Referral Code Validation:** If `referredByCode` is present, validates the referral code's authenticity, checks that the referrer belongs to the same tenant or global network, and logs a `Referral` record linking referrer and referee.
+- Automatically creates a unique personal referral code for the new passenger (e.g. `ADITI8291`).
+- Proactively generates an automated 4-digit numeric ride verification OTP seed.
+- Creates `PassengerProfile` in the database and updates `User.onboardingStatus = true`.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Passenger profile created successfully",
+  "data": {
+    "passengerId": "usr_c89123aabbcc",
+    "firstName": "Aditi",
+    "lastName": "Rao",
+    "gender": "FEMALE",
+    "email": "aditi.rao@example.com",
+    "profilePic": "https://assets.metrofleet.com/passengers/aditi.jpg",
+    "referralCode": "ADITI8291",
+    "cityId": "city_delhi_01",
+    "status": "ACTIVE",
+    "createdAt": "2026-03-21T10:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.2 Get Passenger Full Profile
+
+`GET /v1/passenger/profile`
+
+Delivers the comprehensive passenger dashboard state, eager-loading trip history metrics, driver feedback ratings, wallet balances, reward points, and tenant access rules.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves authenticated user identity from `req.user.uid`.
+- Eagerly loads `User`, `PassengerProfile`, associated `City`, `State`, active `Wallet`, and `Merchant` organization profile.
+- Aggregates completed and ongoing bookings from `Booking` table to calculate:
+  - `tripCount`: Total bookings count where `passengerId = userId`.
+  - `avgRating`: Floating-point average driver rating calculated from `ratingByDriver` (rounded to 1 decimal place).
+- Extracts current `walletBallence` from the passenger's linked ledger.
+- Returns formatted client access tokens.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Passenger profile fetched successfully",
+  "data": {
+    "uid": "usr_c89123aabbcc",
+    "displayId": "USR-100452",
+    "firstName": "Aditi",
+    "lastName": "Rao",
+    "fullName": "Aditi Rao",
+    "email": "aditi.rao@example.com",
+    "phoneNo": "9876543210",
+    "countryCode": "+91",
+    "profilePic": "https://assets.metrofleet.com/passengers/aditi.jpg",
+    "gender": "FEMALE",
+    "dateOfBirth": "1996-08-15",
+    "userRole": "PASSENGER",
+    "onboardingStatus": true,
+    "status": "ACTIVE",
+    "isPhoneVerified": true,
+    "isEmailVerified": true,
+    "referralCode": "ADITI8291",
+    "rewardCoins": 450,
+    "walletBallence": 1250.00,
+    "rating": 4.9,
+    "tripCount": 38,
+    "cityId": "city_delhi_01",
+    "city": {
+      "id": "city_delhi_01",
+      "name": "New Delhi",
+      "stateId": "state_delhi_01",
+      "state": {
+        "id": "state_delhi_01",
+        "name": "Delhi"
+      }
+    },
+    "merchantId": "mer_491823aabbcc",
+    "merchant": {
+      "merchantId": "mer_491823aabbcc",
+      "code": "METRO",
+      "name": "MetroFleet Mobility Pvt Ltd",
+      "legalName": "MetroFleet Mobility Technologies Private Limited",
+      "contactName": "Vikram Malhotra"
+    },
+    "access": {
+      "canBookRide": true,
+      "canUseWallet": true,
+      "canAccessSupport": true
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Update Passenger Profile
+
+`PUT /v1/passenger/profile/update`
+
+Updates passenger personal profile coordinates, contact details, and location preferences within an atomic transaction.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "fullName": "Aditi Sharma Rao",
+  "email": "aditi.sharma@example.com",
+  "phoneNo": "9876543210",
+  "gender": "FEMALE",
+  "dateOfBirth": "1996-08-15",
+  "profilePic": "https://assets.metrofleet.com/passengers/aditi-new.jpg",
+  "cityId": "city_noida_02"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `fullName` | `string` | Optional | Max: 100 chars | Full legal name. Automatically splits into first and last name. |
+| `email` | `string` | Optional | Valid email format | Updated contact email address. |
+| `phoneNo` | `string` | Optional | 10 digits | Mobile contact number. Validated against E.164. |
+| `gender` | `string` | Optional | `MALE`, `FEMALE`, `OTHER` | Gender identification. |
+| `dateOfBirth` | `string` | Optional | ISO Date (`YYYY-MM-DD`) | Date of birth. |
+| `profilePic` | `string` | Optional | HTTPS URL | Updated avatar image URL. |
+| `cityId` | `string` | Optional | City UUID | Updated residential city identifier. |
+
+#### Business Logic
+- Validates phone number format using 10-digit strict validator.
+- Deconstructs `fullName` into `firstName` and `lastName` components.
+- Executes updates across both `User` and `PassengerProfile` inside `prisma.$transaction`.
+- Checks for unique collisions on `email` or `phoneNo` (returns `400 Bad Request` if duplicate).
+- Returns the complete refreshed profile payload.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Passenger profile updated successfully",
+  "data": {
+    "uid": "usr_c89123aabbcc",
+    "displayId": "USR-100452",
+    "firstName": "Aditi",
+    "lastName": "Sharma Rao",
+    "fullName": "Aditi Sharma Rao",
+    "email": "aditi.sharma@example.com",
+    "phoneNo": "9876543210",
+    "countryCode": "+91",
+    "profilePic": "https://assets.metrofleet.com/passengers/aditi-new.jpg",
+    "gender": "FEMALE",
+    "dateOfBirth": "1996-08-15",
+    "userRole": "PASSENGER",
+    "onboardingStatus": true,
+    "status": "ACTIVE",
+    "isPhoneVerified": true,
+    "isEmailVerified": true,
+    "referralCode": "ADITI8291",
+    "rewardCoins": 450,
+    "walletBallence": 1250.00,
+    "rating": 4.9,
+    "tripCount": 38,
+    "cityId": "city_noida_02"
+  }
+}
+```
+
+---
+
+### 1.4 Get Passenger Referral Summary
+
+`GET /v1/passenger/referral`
+
+Fetches passenger referral metrics, tracking total invitees, bonus reward points earned, and the passenger's unique shareable code.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Queries `PassengerProfile` for caller's `referralCode`.
+- Aggregates `Referral` records where `referrerUserId = userId`.
+- Sums credited `referrerBonusCoins` to calculate total rewards received.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Referral summary fetched successfully",
+  "data": {
+    "referralCode": "ADITI8291",
+    "totalReferrals": 14,
+    "successfulConversions": 11,
+    "coinsEarned": 1100,
+    "shareUrl": "https://metrofleet.com/join?ref=ADITI8291"
+  }
+}
+```
+
+---
+
+## 2. Notifications & Device Push Binding APIs
+
+### 2.1 Register FCM Push Token
+
+`POST /v1/profile/fcm-token`
+
+Binds a Firebase Cloud Messaging device token to the passenger's active session for trip status push notifications and driver arrival alerts.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "fcmToken": "eK3_token_819230a1b2c3d4e5f6g7h8i9j0k1l2m3n4"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `fcmToken` | `string` | **Required** | Unique device registration token generated by Firebase client SDK. |
+
+#### Business Logic
+- Validates token presence.
+- Updates `fcmToken` on calling user's record and synchronizes across active `AppSession` records.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "FCM token updated successfully",
+  "data": null
+}
+```
+
+---
+
+### 2.2 List Passenger Notifications
+
+`GET /v1/profile/notifications`
+
+Retrieves a paginated list of passenger in-app notifications (booking confirmations, driver arrivals, promotional credits, billing receipts).
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `50` | Notifications per page. |
+
+#### Business Logic
+- Queries `Notification` table where `recipientId = req.user.uid`.
+- Orders entries descending by `createdAt`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Notification history fetched successfully",
+  "data": {
+    "notifications": [
+      {
+        "id": "notif_991823",
+        "title": "Driver Arrived",
+        "body": "Your driver Rajesh Kumar has arrived at pickup location.",
+        "type": "DRIVER_ARRIVED",
+        "isRead": false,
+        "createdAt": "2026-03-21T11:20:00.000Z"
+      },
+      {
+        "id": "notif_991820",
+        "title": "Booking Confirmed",
+        "body": "Ride BK-10492 confirmed. Vehicle: White Swift Dzire (DL01AB1234).",
+        "type": "BOOKING_CONFIRMED",
+        "isRead": true,
+        "createdAt": "2026-03-21T11:15:00.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 2,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2.3 Get Unread Notifications Count
+
+`GET /v1/profile/notifications/unread-count`
+
+Calculates count of unread notifications for badge rendering on mobile app bells.
+
+#### Path & Query Parameters
+
+This endpoint requires no parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Unread notification count fetched successfully",
+  "data": {
+    "unreadCount": 1
+  }
+}
+```
+
+---
+
+### 2.4 Mark All Notifications as Read
+
+`PUT /v1/profile/notifications/read-all`
+
+Bulk-marks all notifications for this passenger as read.
+
+#### Request Body (`application/json`)
+
+This endpoint takes an empty object `{}`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "All notifications marked as read",
+  "data": null
+}
+```
+
+---
+
+### 2.5 Mark Single Notification as Read
+
+`PUT /v1/profile/notifications/:notificationId/read`
+
+Marks a specific notification entry as read.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `notificationId` | `string` | **Required** | Target notification UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Notification marked as read",
+  "data": null
+}
+```
+
+---
+
+## 3. Account Lifecycle & Self-Deletion APIs
+
+### 3.1 Request Account Soft-Deletion
+
+`DELETE /v1/profile/account/delete`
+
+Marks the passenger account for deletion with an automated 30-day grace period for GDPR / CCPA compliance.
+
+#### Query Parameters / Request Body
+
+This endpoint takes an optional deletion reason or empty object `{}`.
+
+#### Business Logic
+- Sets `isDeleted: true` and records `deletedAt = now()` on `User` and `PassengerProfile`.
+- Sets passenger profile status to `DELETED`.
+- Retains data for 30 days, allowing the user to restore their account before permanent hard-purge.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Account marked for deletion successfully. You can recover it within 30 days by logging back in.",
+  "data": {
+    "daysLeft": 30
+  }
+}
+```
+
+---
+
+### 3.2 Recover Soft-Deleted Account
+
+`PUT /v1/profile/account/recover`
+
+Restores an account that was scheduled for deletion within the 30-day grace window.
+
+#### Request Body (`application/json`)
+
+This endpoint takes an empty object `{}`.
+
+#### Business Logic
+- Validates that `isDeleted` is true and `deletedAt` is within the 30-day window.
+- Clears `isDeleted = false` and resets status to `ACTIVE`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Account recovered successfully",
+  "data": null
+}
+```
+
+---
+
+## 4. In-App User Settings & Preferences APIs
+
+### 4.1 Get Passenger Settings
+
+`GET /v1/profile/settings`
+
+Retrieves the authenticated passenger's notification alerts, dark mode appearance, and localization preferences.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Scopes lookup to `userId = req.user.uid`.
+- Upserts and loads the `UserSetting` record for this user with defaults if not previously provisioned.
+- Formats payload using `userSettingsSelectFormatter`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "User settings fetched successfully",
+  "data": {
+    "pushNotification": true,
+    "emailNotification": true,
+    "smsNotification": true,
+    "promotionalNotification": true,
+    "emergencyAlerts": true,
+    "soundEnabled": true,
+    "vibrationEnabled": true,
+    "language": "en",
+    "theme": "LIGHT",
+    "currency": "INR",
+    "distanceUnit": "KM",
+    "isAccountActive": true,
+    "support": {
+      "merchantId": "297c95a0-9fe7-4816-ab96-a028ced32b99",
+      "companyName": "MetroFleet Mobility",
+      "supportEmail": "support@metrofleet.com",
+      "supportNumber": "+919876543210",
+      "companyAddress": "Cyber City, Gurugram, Haryana",
+      "companyPincode": "122002",
+      "companyIcon": "https://cdn.rideswift.com/icons/metrofleet.png"
+    },
+    "merchantServices": {
+      "availableServices": [
+        "LOCAL_RIDE",
+        "RENTAL",
+        "OUTSTATION",
+        "AIRPORT",
+        "PARCEL"
+      ],
+      "services": {
+        "localRide": true,
+        "rental": true,
+        "outstation": true,
+        "airport": true,
+        "parcel": false
+      }
+    }
+  }
+}
+```
+
+---
+
+### 4.2 Update Passenger Settings
+
+`PUT /v1/profile/settings`
+
+Updates the passenger's alert toggles, UI theme mode, or display language.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "pushNotifications": true,
+  "rideStatusAlerts": true,
+  "promotionalNotifications": false,
+  "darkMode": true,
+  "language": "ENGLISH"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `pushNotifications` | `boolean` | Optional | `true` | `true` or `false` | Master push notification trigger switch. |
+| `rideStatusAlerts` | `boolean` | Optional | `true` | `true` or `false` | Real-time driver arrival, start, and completion alerts. |
+| `promotionalNotifications` | `boolean` | Optional | `true` | `true` or `false` | Marketing coupons and referral bonus notifications. |
+| `darkMode` | `boolean` | Optional | `false` | `true` or `false` | In-app dark theme toggle. |
+| `language` | `string` | Optional | `ENGLISH` | `ENGLISH`, `HINDI` | App localization display language. |
+
+#### Business Logic
+- Validates request body with `userSettingsSchema` (Zod validation).
+- Upserts the passenger's `UserSetting` record with the provided partial or complete preferences.
+- Returns the updated settings state.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "User settings updated successfully.",
+  "data": {
+    "pushNotifications": true,
+    "rideStatusAlerts": true,
+    "promotionalNotifications": false,
+    "darkMode": true,
+    "language": "ENGLISH",
+    "createdAt": "2026-03-21T10:30:00.000Z",
+    "updatedAt": "2026-03-21T13:40:00.000Z"
+  }
+}
+```

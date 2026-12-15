@@ -1,0 +1,1258 @@
+{
+	"info": {
+		"_postman_id": "rideswift-user-apis-v1",
+		"name": "RideSwift SaaS - User Side APIs",
+		"description": "Complete Postman Collection for all User (Passenger/Rider) side APIs in RideSwift SaaS Backend.\nIncludes Auth, Profile, Emergency Contacts, SOS Safety, Wallet, Saved Locations, Bookings (Daily, Airport, Rental, Outstation, Parcel), Promos, Reviews, and CMS.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:5000/api/v1",
+			"type": "string"
+		},
+		{
+			"key": "merchantId",
+			"value": "650000000000000000000001",
+			"type": "string"
+		},
+		{
+			"key": "authToken",
+			"value": "YOUR_FIREBASE_OR_JWT_TOKEN",
+			"type": "string"
+		}
+	],
+	"item": [
+		{
+			"name": "01. Authentication & Onboarding",
+			"item": [
+				{
+					"name": "Get Current User (Me)",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/me",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "me"]
+						}
+					}
+				},
+				{
+					"name": "Sign Out",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Content-Type", "value": "application/json" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/signout",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "signout"]
+						}
+					}
+				},
+				{
+					"name": "Social Sign In / Sign Up",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"provider\": \"google\",\n  \"idToken\": \"GOOGLE_ID_TOKEN_HERE\",\n  \"email\": \"user@example.com\",\n  \"name\": \"John Doe\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/social",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "social"]
+						}
+					}
+				},
+				{
+					"name": "Email Sign Up",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"user@example.com\",\n  \"password\": \"Password123!\",\n  \"fullName\": \"John Doe\",\n  \"phone\": \"+919876543210\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/signup-email",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "signup-email"]
+						}
+					}
+				},
+				{
+					"name": "Verify Email OTP",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"user@example.com\",\n  \"otp\": \"123456\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/verify-email-otp",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "verify-email-otp"]
+						}
+					}
+				},
+				{
+					"name": "Email Sign In",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"user@example.com\",\n  \"password\": \"Password123!\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/signin-email",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "signin-email"]
+						}
+					}
+				},
+				{
+					"name": "Firebase Phone Sign In",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"idToken\": \"FIREBASE_PHONE_ID_TOKEN\",\n  \"phone\": \"+919876543210\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/phone/firebase-signin",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "phone", "firebase-signin"]
+						}
+					}
+				},
+				{
+					"name": "Test Phone Login",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"phone\": \"+919876543210\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/auth/phone/test-login",
+							"host": ["{{baseUrl}}"],
+							"path": ["auth", "phone", "test-login"]
+						}
+					}
+				},
+				{
+					"name": "Passenger Onboarding",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"firstName\": \"John\",\n  \"lastName\": \"Doe\",\n  \"email\": \"john.doe@example.com\",\n  \"gender\": \"MALE\",\n  \"referralCode\": \"REF12345\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/passenger/onboard",
+							"host": ["{{baseUrl}}"],
+							"path": ["passenger", "onboard"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "02. Passenger & Profile Management",
+			"item": [
+				{
+					"name": "Get Passenger Profile",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/passenger/profile",
+							"host": ["{{baseUrl}}"],
+							"path": ["passenger", "profile"]
+						}
+					}
+				},
+				{
+					"name": "Update Passenger Profile",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"firstName\": \"John\",\n  \"lastName\": \"Updated\",\n  \"email\": \"john.updated@example.com\",\n  \"profilePicture\": \"https://example.com/avatar.jpg\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/passenger/profile/update",
+							"host": ["{{baseUrl}}"],
+							"path": ["passenger", "profile", "update"]
+						}
+					}
+				},
+				{
+					"name": "Get Passenger Referral Summary",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/passenger/referral/summary",
+							"host": ["{{baseUrl}}"],
+							"path": ["passenger", "referral", "summary"]
+						}
+					}
+				},
+				{
+					"name": "Request Account Deletion",
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/account/delete",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "account", "delete"]
+						}
+					}
+				},
+				{
+					"name": "Recover Account",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/account/recover",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "account", "recover"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "03. Emergency Contacts & Safety",
+			"item": [
+				{
+					"name": "Get Emergency Contacts",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/emergency-contacts",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "emergency-contacts"]
+						}
+					}
+				},
+				{
+					"name": "Add Emergency Contact",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"Emergency Contact 1\",\n  \"phone\": \"+919876543211\",\n  \"relation\": \"Brother\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/profile/emergency-contacts",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "emergency-contacts"]
+						}
+					}
+				},
+				{
+					"name": "Update Emergency Contact",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"Updated Contact Name\",\n  \"phone\": \"+919876543299\",\n  \"relation\": \"Father\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/profile/emergency-contacts/:contactId",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "emergency-contacts", ":contactId"],
+							"variable": [{ "key": "contactId", "value": "650000000000000000000099" }]
+						}
+					}
+				},
+				{
+					"name": "Delete Emergency Contact",
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/emergency-contacts/:contactId",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "emergency-contacts", ":contactId"],
+							"variable": [{ "key": "contactId", "value": "650000000000000000000099" }]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "04. SOS Alerts & Ride Sharing",
+			"item": [
+				{
+					"name": "Create SOS Emergency Alert",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"bookingId\": \"650000000000000000000101\",\n  \"location\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Main Street, Jaipur\"\n  },\n  \"reason\": \"SOS Triggered by User\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/rideTimeline/emergency",
+							"host": ["{{baseUrl}}"],
+							"path": ["rideTimeline", "emergency"]
+						}
+					}
+				},
+				{
+					"name": "Get Emergency Alerts",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/rideTimeline/emergency",
+							"host": ["{{baseUrl}}"],
+							"path": ["rideTimeline", "emergency"]
+						}
+					}
+				},
+				{
+					"name": "Share Ride Live Location",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"bookingId\": \"650000000000000000000101\",\n  \"recipientPhone\": \"+919876543211\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/rideTimeline/share",
+							"host": ["{{baseUrl}}"],
+							"path": ["rideTimeline", "share"]
+						}
+					}
+				},
+				{
+					"name": "Get Ride Shares Info",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/rideTimeline/share/:bookingId",
+							"host": ["{{baseUrl}}"],
+							"path": ["rideTimeline", "share", ":bookingId"],
+							"variable": [{ "key": "bookingId", "value": "650000000000000000000101" }]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "05. Wallet, Rewards & Payments",
+			"item": [
+				{
+					"name": "Get User Wallet Balance",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/wallet",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "wallet"]
+						}
+					}
+				},
+				{
+					"name": "Get Wallet Transactions History",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/wallet/history?page=1&limit=10",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "wallet", "history"],
+							"query": [
+								{ "key": "page", "value": "1" },
+								{ "key": "limit", "value": "10" }
+							]
+						}
+					}
+				},
+				{
+					"name": "Get Reward Coins History",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/reward/history",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "reward", "history"]
+						}
+					}
+				},
+				{
+					"name": "Get Saved Payment Methods",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/payment-methods",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "payment-methods"]
+						}
+					}
+				},
+				{
+					"name": "Add Payment Method",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"paymentType\": \"CARD\",\n  \"provider\": \"RAZORPAY\",\n  \"token\": \"card_token_12345\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/profile/payment-methods",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "payment-methods"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "06. Saved Locations & Geocoding",
+			"item": [
+				{
+					"name": "Get Favorite Locations",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/locations",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "locations"]
+						}
+					}
+				},
+				{
+					"name": "Add Favorite Location",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"title\": \"Home\",\n  \"address\": \"Flat 101, Green Valley, Jaipur\",\n  \"latitude\": 26.9124,\n  \"longitude\": 75.7873,\n  \"type\": \"HOME\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/profile/locations",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "locations"]
+						}
+					}
+				},
+				{
+					"name": "Get States",
+					"request": {
+						"method": "GET",
+						"url": {
+							"raw": "{{baseUrl}}/location/states",
+							"host": ["{{baseUrl}}"],
+							"path": ["location", "states"]
+						}
+					}
+				},
+				{
+					"name": "Get Cities By State ID",
+					"request": {
+						"method": "GET",
+						"url": {
+							"raw": "{{baseUrl}}/location/states/:stateId/cities",
+							"host": ["{{baseUrl}}"],
+							"path": ["location", "states", ":stateId", "cities"],
+							"variable": [{ "key": "stateId", "value": "650000000000000000000010" }]
+						}
+					}
+				},
+				{
+					"name": "Get All Cities",
+					"request": {
+						"method": "GET",
+						"url": {
+							"raw": "{{baseUrl}}/location/cities",
+							"host": ["{{baseUrl}}"],
+							"path": ["location", "cities"]
+						}
+					}
+				},
+				{
+					"name": "Save Recent Address",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"address\": \"GT Central Mall, Malviya Nagar, Jaipur\",\n  \"latitude\": 26.8524,\n  \"longitude\": 75.8123\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/location/save-address",
+							"host": ["{{baseUrl}}"],
+							"path": ["location", "save-address"]
+						}
+					}
+				},
+				{
+					"name": "Get Recent Addresses",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/location/recent-addresses",
+							"host": ["{{baseUrl}}"],
+							"path": ["location", "recent-addresses"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "07. Notifications & Settings",
+			"item": [
+				{
+					"name": "Update FCM Token",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"fcmToken\": \"FCM_DEVICE_REGISTRATION_TOKEN_HERE\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/profile/fcm-token",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "fcm-token"]
+						}
+					}
+				},
+				{
+					"name": "Get Notification History",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/notifications?page=1&limit=10",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "notifications"],
+							"query": [
+								{ "key": "page", "value": "1" },
+								{ "key": "limit", "value": "10" }
+							]
+						}
+					}
+				},
+				{
+					"name": "Get Unread Notification Count",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/notifications/unread-count",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "notifications", "unread-count"]
+						}
+					}
+				},
+				{
+					"name": "Mark All Notifications Read",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/notifications/read-all",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "notifications", "read-all"]
+						}
+					}
+				},
+				{
+					"name": "Get User Settings",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/settings",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "settings"]
+						}
+					}
+				},
+				{
+					"name": "Update User Settings",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"pushNotifications\": true,\n  \"smsNotifications\": true,\n  \"language\": \"en\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/profile/settings",
+							"host": ["{{baseUrl}}"],
+							"path": ["profile", "settings"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "08. Unified Booking & Daily Ride",
+			"item": [
+				{
+					"name": "Get Available Cabs",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873\n  },\n  \"dropLocation\": {\n    \"latitude\": 26.8524,\n    \"longitude\": 75.8123\n  }\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/booking/available-cabs",
+							"host": ["{{baseUrl}}"],
+							"path": ["booking", "available-cabs"]
+						}
+					}
+				},
+				{
+					"name": "Get Nearby Drivers",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"latitude\": 26.9124,\n  \"longitude\": 75.7873,\n  \"radiusKm\": 5\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/booking/nearby-drivers",
+							"host": ["{{baseUrl}}"],
+							"path": ["booking", "nearby-drivers"]
+						}
+					}
+				},
+				{
+					"name": "Search Ride / Estimate Fare",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Railway Station, Jaipur\"\n  },\n  \"dropLocation\": {\n    \"latitude\": 26.8524,\n    \"longitude\": 75.8123,\n    \"address\": \"Airport, Jaipur\"\n  },\n  \"rideType\": \"DAILY\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/booking/search-ride",
+							"host": ["{{baseUrl}}"],
+							"path": ["booking", "search-ride"]
+						}
+					}
+				},
+				{
+					"name": "Create Ride Booking",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Railway Station, Jaipur\"\n  },\n  \"dropLocation\": {\n    \"latitude\": 26.8524,\n    \"longitude\": 75.8123,\n    \"address\": \"Airport, Jaipur\"\n  },\n  \"vehicleCategoryId\": \"650000000000000000000020\",\n  \"paymentMode\": \"CASH\",\n  \"rideType\": \"DAILY\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/booking/create",
+							"host": ["{{baseUrl}}"],
+							"path": ["booking", "create"]
+						}
+					}
+				},
+				{
+					"name": "Get Booking Details",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/booking/details/:bookingId",
+							"host": ["{{baseUrl}}"],
+							"path": ["booking", "details", ":bookingId"],
+							"variable": [{ "key": "bookingId", "value": "650000000000000000000101" }]
+						}
+					}
+				},
+				{
+					"name": "Get User Booking History",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/booking/history?page=1&limit=10&status=COMPLETED",
+							"host": ["{{baseUrl}}"],
+							"path": ["booking", "history"],
+							"query": [
+								{ "key": "page", "value": "1" },
+								{ "key": "limit", "value": "10" },
+								{ "key": "status", "value": "COMPLETED" }
+							]
+						}
+					}
+				},
+				{
+					"name": "Cancel Booking",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"bookingId\": \"650000000000000000000101\",\n  \"reason\": \"Changed my plan\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/booking/cancel",
+							"host": ["{{baseUrl}}"],
+							"path": ["booking", "cancel"]
+						}
+					}
+				},
+				{
+					"name": "Get Live Ride Tracking",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/booking/track/:bookingId",
+							"host": ["{{baseUrl}}"],
+							"path": ["booking", "track", ":bookingId"],
+							"variable": [{ "key": "bookingId", "value": "650000000000000000000101" }]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "09. Airport Rides",
+			"item": [
+				{
+					"name": "Airport Ride Fare Estimate",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"airportId\": \"650000000000000000000301\",\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"City Center, Jaipur\"\n  },\n  \"tripType\": \"TO_AIRPORT\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/airport/fare-estimate",
+							"host": ["{{baseUrl}}"],
+							"path": ["airport", "fare-estimate"]
+						}
+					}
+				},
+				{
+					"name": "Book Airport Ride",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"airportId\": \"650000000000000000000301\",\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"City Center, Jaipur\"\n  },\n  \"vehicleCategoryId\": \"650000000000000000000020\",\n  \"flightNumber\": \"AI101\",\n  \"paymentMode\": \"CASH\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/airport/book",
+							"host": ["{{baseUrl}}"],
+							"path": ["airport", "book"]
+						}
+					}
+				},
+				{
+					"name": "Cancel Airport Ride",
+					"request": {
+						"method": "PATCH",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"bookingId\": \"650000000000000000000302\",\n  \"reason\": \"Flight delayed\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/airport/cancel",
+							"host": ["{{baseUrl}}"],
+							"path": ["airport", "cancel"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "10. Rental Rides",
+			"item": [
+				{
+					"name": "Rental Ride Fare Estimate",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"packageId\": \"650000000000000000000401\",\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Hotel Hilton, Jaipur\"\n  }\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/rental/fare-estimate",
+							"host": ["{{baseUrl}}"],
+							"path": ["rental", "fare-estimate"]
+						}
+					}
+				},
+				{
+					"name": "Book Rental Ride",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"packageId\": \"650000000000000000000401\",\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Hotel Hilton, Jaipur\"\n  },\n  \"vehicleCategoryId\": \"650000000000000000000020\",\n  \"paymentMode\": \"WALLET\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/rental/book",
+							"host": ["{{baseUrl}}"],
+							"path": ["rental", "book"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "11. Outstation Rides",
+			"item": [
+				{
+					"name": "Outstation Fare Estimate",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Jaipur, Rajasthan\"\n  },\n  \"dropLocation\": {\n    \"latitude\": 26.4499,\n    \"longitude\": 74.6399,\n    \"address\": \"Ajmer, Rajasthan\"\n  },\n  \"tripType\": \"ONE_WAY\",\n  \"departureDate\": \"2026-09-10T10:00:00Z\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/outstation/fare-estimate",
+							"host": ["{{baseUrl}}"],
+							"path": ["outstation", "fare-estimate"]
+						}
+					}
+				},
+				{
+					"name": "Book Outstation Ride",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Jaipur, Rajasthan\"\n  },\n  \"dropLocation\": {\n    \"latitude\": 26.4499,\n    \"longitude\": 74.6399,\n    \"address\": \"Ajmer, Rajasthan\"\n  },\n  \"vehicleCategoryId\": \"650000000000000000000020\",\n  \"tripType\": \"ONE_WAY\",\n  \"departureDate\": \"2026-09-10T10:00:00Z\",\n  \"paymentMode\": \"ONLINE\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/outstation/book",
+							"host": ["{{baseUrl}}"],
+							"path": ["outstation", "book"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "12. Parcel Delivery",
+			"item": [
+				{
+					"name": "Parcel Delivery Fare Estimate",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Store A, Jaipur\"\n  },\n  \"dropLocation\": {\n    \"latitude\": 26.8524,\n    \"longitude\": 75.8123,\n    \"address\": \"Customer Address B, Jaipur\"\n  },\n  \"weightKg\": 3.5,\n  \"parcelCategoryId\": \"650000000000000000000501\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/parcel/fare-estimate",
+							"host": ["{{baseUrl}}"],
+							"path": ["parcel", "fare-estimate"]
+						}
+					}
+				},
+				{
+					"name": "Book Parcel Delivery",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"pickupLocation\": {\n    \"latitude\": 26.9124,\n    \"longitude\": 75.7873,\n    \"address\": \"Store A, Jaipur\"\n  },\n  \"dropLocation\": {\n    \"latitude\": 26.8524,\n    \"longitude\": 75.8123,\n    \"address\": \"Customer Address B, Jaipur\"\n  },\n  \"senderName\": \"John Sender\",\n  \"senderPhone\": \"+919876543210\",\n  \"receiverName\": \"Alice Receiver\",\n  \"receiverPhone\": \"+919876543211\",\n  \"weightKg\": 3.5,\n  \"parcelCategoryId\": \"650000000000000000000501\",\n  \"paymentMode\": \"CASH\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/parcel/book",
+							"host": ["{{baseUrl}}"],
+							"path": ["parcel", "book"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "13. Pricing & Promo",
+			"item": [
+				{
+					"name": "Get Applicable Pricing Lookup",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/pricingLookup/applicable?rideType=DAILY",
+							"host": ["{{baseUrl}}"],
+							"path": ["pricingLookup", "applicable"],
+							"query": [{ "key": "rideType", "value": "DAILY" }]
+						}
+					}
+				},
+				{
+					"name": "Get Available Promo Codes",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"rideType\": \"DAILY\",\n  \"amount\": 150\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/promo/available",
+							"host": ["{{baseUrl}}"],
+							"path": ["promo", "available"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "14. Reviews & Ride Timeline",
+			"item": [
+				{
+					"name": "Submit Driver Review",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"bookingId\": \"650000000000000000000101\",\n  \"driverId\": \"650000000000000000000201\",\n  \"rating\": 5,\n  \"comment\": \"Great ride and very polite driver!\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/review",
+							"host": ["{{baseUrl}}"],
+							"path": ["review"]
+						}
+					}
+				},
+				{
+					"name": "Skip Review",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"bookingId\": \"650000000000000000000101\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/review/skip",
+							"host": ["{{baseUrl}}"],
+							"path": ["review", "skip"]
+						}
+					}
+				},
+				{
+					"name": "Get Booking Timeline History",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/rideTimeline/timeline/:bookingId",
+							"host": ["{{baseUrl}}"],
+							"path": ["rideTimeline", "timeline", ":bookingId"],
+							"variable": [{ "key": "bookingId", "value": "650000000000000000000101" }]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "15. Content & CMS",
+			"item": [
+				{
+					"name": "Get Published Content Pages",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/content/pages",
+							"host": ["{{baseUrl}}"],
+							"path": ["content", "pages"]
+						}
+					}
+				},
+				{
+					"name": "Get Tenant CMS FAQs",
+					"request": {
+						"method": "GET",
+						"header": [
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"url": {
+							"raw": "{{baseUrl}}/cms/faqs",
+							"host": ["{{baseUrl}}"],
+							"path": ["cms", "faqs"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "16. Vehicle Categories",
+			"item": [
+				{
+					"name": "Get Available Vehicle Categories",
+					"request": {
+						"method": "POST",
+						"header": [
+							{ "key": "Authorization", "value": "Bearer {{authToken}}" },
+							{ "key": "Content-Type", "value": "application/json" },
+							{ "key": "x-merchant-id", "value": "{{merchantId}}" }
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"latitude\": 26.9124,\n  \"longitude\": 75.7873\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/vehicle/available-cab",
+							"host": ["{{baseUrl}}"],
+							"path": ["vehicle", "available-cab"]
+						}
+					}
+				}
+			]
+		}
+	]
+}

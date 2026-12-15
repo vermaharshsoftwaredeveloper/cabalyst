@@ -1,0 +1,175 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Subscriptions" />
+
+# Driver SaaS Subscriptions & Membership Plans
+
+The **Driver Subscriptions Module** enables SaaS fleet operators and marketplace tenants to monetize platform access via recurring subscription tiers (`DAILY`, `WEEKLY`, `MONTHLY`) in lieu of or alongside percentage commissions. Governs plan discovery based on vehicle category and city hubs, in-app digital wallet plan purchases with automatic GST deduction, and active membership validity tracking.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All subscription endpoints under `/v1/driverSubscription` are guarded by enterprise security gates:
+- `authMiddleware`: Validates caller Bearer JWT or Firebase token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Confirms driver account is in good standing.
+- `requireAnyRole(['DRIVER'])`: Restricts endpoint access strictly to registered drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS subscription entitles mobile driver app access.
+
+---
+
+## 1. Driver Subscription Management APIs
+
+### 1.1 Discover Available Driver Subscription Plans
+
+`GET /v1/driverSubscription/available`
+
+Fetches active SaaS subscription plans configured by the merchant tenant that match the driver's operating city and vehicle category.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves calling driver's profile (`cityId`, `vehicle.categoryId`, and `merchantId`).
+- If `cityId` is missing on profile, returns `400 Bad Request` (`"Please set your city in your profile before choosing a subscription."`).
+- If vehicle category is not assigned, returns `400 Bad Request` (`"Please assign a vehicle category to your profile before choosing a subscription."`).
+- Queries `DriverSubscriptionPlan` where `merchantId` matches tenant, `cityId = driver.cityId`, `vehicleCategoryId = driver.vehicle.categoryId`, `isActive = true`, and `isDeleted = false`.
+- Eagerly loads vehicle category name and city name.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Available driver subscription plans fetched successfully.",
+  "data": [
+    {
+      "id": "plan_delhi_sedan_pass",
+      "merchantId": "mer_491823aabbcc",
+      "name": "Delhi Sedan Unlimited Pass",
+      "description": "Zero commission on all sedan rides across Delhi NCR.",
+      "cityId": "city_delhi_01",
+      "vehicleCategoryId": "cat_sedan_01",
+      "dailyPrice": 99.00,
+      "weeklyPrice": 599.00,
+      "monthlyPrice": 1999.00,
+      "isActive": true,
+      "vehicleCategory": {
+        "name": "Sedan Prime"
+      },
+      "city": {
+        "name": "Delhi"
+      }
+    }
+  ]
+}
+```
+
+---
+
+### 1.2 Purchase / Renew Driver Subscription Plan
+
+`POST /v1/driverSubscription/purchase`
+
+Purchases or extends a driver SaaS subscription pass with automatic wallet balance deduction and applicable GST tax calculation.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "planId": "plan_delhi_sedan_pass",
+  "type": "WEEKLY"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `planId` | `string` | **Required** | None | Plan UUID | Target subscription plan identifier. |
+| `type` | `string` | **Required** | None | `DAILY`, `WEEKLY`, `MONTHLY` | Duration tier: `DAILY` (1 day), `WEEKLY` (7 days), `MONTHLY` (30 days). |
+
+#### Business Logic
+- Validates duration type (`DAILY`, `WEEKLY`, `MONTHLY`).
+- Resolves plan base price corresponding to chosen duration tier (`dailyPrice`, `weeklyPrice`, or `monthlyPrice`).
+- Retrieves tenant tax configuration from `MerchantRevenueSetting.gstOnSubscription` (e.g. 18% GST).
+- Calculates `gstPaid = (basePrice * gstPercent) / 100` and `totalPrice = basePrice + gstPaid`.
+- Checks driver digital wallet balance (`Wallet.balance`). If `wallet.balance < totalPrice`, returns `400 Bad Request` with balance deficit.
+- Inside `prisma.$transaction`:
+  1. **Wallet Debit:** Decrements `Wallet.balance` by `totalPrice`.
+  2. **Audit Ledger:** Creates `WalletTransaction` record with `type: 'DEBIT'`, `referenceType: 'DRIVER_SUBSCRIPTION'`.
+  3. **Expiry Extension:** Checks current `DriverProfile.subscriptionExpiresAt`. If already active and in the future, extends `newExpiry` by adding duration days (`+1`, `+7`, or `+30` days) to existing expiration timestamp. If expired, sets expiry from current time.
+  4. **Profile Update:** Updates `DriverProfile.subscriptionExpiresAt = newExpiry`.
+  5. **Purchase Record:** Persists log in `DriverSubscriptionPurchase` with `status = 'ACTIVE'`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Successfully purchased WEEKLY subscription. Valid till: 29/03/2026",
+  "data": {
+    "id": "dsp_pur_991823aabb",
+    "driverId": "usr_drv_881923aabbcc",
+    "subscriptionPlanId": "plan_delhi_sedan_pass",
+    "merchantId": "mer_491823aabbcc",
+    "type": "WEEKLY",
+    "pricePaid": 599.00,
+    "gstPaid": 107.82,
+    "startDate": "2026-03-22T12:45:00.000Z",
+    "endDate": "2026-03-29T12:45:00.000Z",
+    "status": "ACTIVE"
+  }
+}
+```
+
+---
+
+### 1.3 Get Currently Active Driver Subscription
+
+`GET /v1/driverSubscription/active`
+
+Retrieves the driver's currently running membership pass, remaining validity, and covered plan benefits.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Queries `DriverSubscriptionPurchase` where `driverId = req.userId`, `status = 'ACTIVE'`, and `endDate >= now()`.
+- Orders by `endDate: 'desc'` to fetch the latest extending plan.
+- Eagerly includes plan details, vehicle category, and city name.
+- Returns `400 Bad Request` (`"No active subscription plan found."`) if no active pass exists.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Active subscription plan details fetched successfully.",
+  "data": {
+    "id": "dsp_pur_991823aabb",
+    "driverId": "usr_drv_881923aabbcc",
+    "subscriptionPlanId": "plan_delhi_sedan_pass",
+    "type": "WEEKLY",
+    "pricePaid": 599.00,
+    "gstPaid": 107.82,
+    "startDate": "2026-03-22T12:45:00.000Z",
+    "endDate": "2026-03-29T12:45:00.000Z",
+    "status": "ACTIVE",
+    "plan": {
+      "id": "plan_delhi_sedan_pass",
+      "name": "Delhi Sedan Unlimited Pass",
+      "description": "Zero commission on all sedan rides across Delhi NCR.",
+      "vehicleCategory": {
+        "name": "Sedan Prime"
+      },
+      "city": {
+        "name": "Delhi"
+      }
+    }
+  }
+}
+```

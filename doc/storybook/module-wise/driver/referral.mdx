@@ -1,0 +1,73 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Referral" />
+
+# Driver Referral Program & Peer Onboarding Rewards
+
+The **Driver Referral Module** governs driver-to-driver and driver-to-passenger word-of-mouth referral loops, dynamic promotional link generation, conversion milestone tracking (completed rides by invited peers), and automated reward coin bonus payouts.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All driver referral endpoints under `/v1/driverReferral` are guarded by enterprise security gates:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Confirms driver account is in good standing.
+- `requireAnyRole(['DRIVER'])`: Enforces role-based isolation, restricting access exclusively to registered drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS subscription entitles mobile driver app access.
+
+---
+
+## 1. Driver Referral Loop APIs
+
+### 1.1 Get Driver Referral Summary & Conversions
+
+`GET /v1/driverReferral`
+
+Retrieves the driver's unique referral attribution code, shareable web link, promotional social share text, invitee registration counts, and reward coins earned. *(Note: `/v1/driverReferral/summary` is a direct functional alias).*
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves calling driver identity from `req.user.uid`.
+- Calls `getReferralSummary()` with `referralType = 'DRIVER'`.
+- Queries the `Referral` table for all referee accounts registered using the driver's referral code.
+- Calculates:
+  - `totalReferrals`: Total drivers or riders onboarded via this code.
+  - `successfulConversions`: Number of referees who completed their first trip.
+  - `coinsEarned`: Milestone reward coins credited to this driver.
+- Generates dynamic deep-link URLs (e.g. `https://metrofleet.com/referral?code=DRV_VIKRAM912`) and pre-filled messaging share copy.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver referral details fetched successfully.",
+  "data": {
+    "referralCode": "DRV_VIKRAM912",
+    "totalReferrals": 18,
+    "successfulConversions": 14,
+    "coinsEarned": 1400,
+    "referralLink": "https://metrofleet.com/referral?code=DRV_VIKRAM912",
+    "shareText": "Use my referral code DRV_VIKRAM912 to join RideSwift as a driver.",
+    "referees": [
+      {
+        "name": "Rajesh Kumar",
+        "joinedAt": "2026-03-15T10:00:00.000Z",
+        "firstTripCompleted": true,
+        "bonusPaid": 100
+      },
+      {
+        "name": "Amit Patel",
+        "joinedAt": "2026-03-20T14:30:00.000Z",
+        "firstTripCompleted": false,
+        "bonusPaid": 0
+      }
+    ]
+  }
+}
+```

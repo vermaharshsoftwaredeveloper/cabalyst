@@ -1,0 +1,581 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Users" />
+
+# Merchant Users Management
+
+## Purpose
+
+The **Merchant Users Management** module governs passenger accounts registered within the merchant tenant's operational perimeter. In the Rideswift SaaS architecture, passenger data is strictly multi-tenant: merchants have complete administrative sovereignty over their own registered riders, ride histories, wallet statements, and account statuses, while being completely isolated from other tenants.
+
+---
+
+## Architectural & Business Logic Rules
+
+1. **Strict Multi-Tenant Isolation:**
+   - Every read and write query enforces `user.merchantId = req.merchantId`.
+   - A merchant operator can only list, inspect, edit, or block riders belonging to their own tenant.
+   - Cross-tenant user access returns `404 Not Found` (Masked for security).
+
+2. **Passenger Lifecycle & Allowed Status Enums:**
+   - Database field: `PassengerProfile.status` & `PassengerProfile.isBlockedByAdmin`.
+   - **Filter Status Enums:** `ALL`, `ACTIVE`, `INACTIVE`, `SUSPENDED`, `BLOCKED`.
+   - **Profile Status Enums:** `ACTIVE`, `INACTIVE`, `SUSPENDED`.
+   - **Derived Status Logic:**
+     - If `isBlockedByAdmin === true` $\rightarrow$ Status is `BLOCKED`.
+     - Otherwise $\rightarrow$ `status` (`ACTIVE`, `INACTIVE`, or `SUSPENDED`).
+
+3. **Passenger Onboarding Automation:**
+   - When a passenger is manually created via `POST /v1/merchant/users/create`:
+     - Validates 10-digit phone number and checks tenant-scoped uniqueness.
+     - Validates RFC-compliant email address and checks tenant-scoped uniqueness.
+     - Verifies `cityId` against the active `City` master table.
+     - Generates a unique display ID (`USR-XXXX`) and tenant referral code.
+     - Generates a cryptographically secure random password and hashes it with bcrypt.
+     - Automatically initializes a passenger `Wallet` with `0.00` balance.
+     - Dispatches an automated welcome email with login credentials.
+     - Writes a `CREATE_USER` audit event to `MerchantAuditLog`.
+
+4. **Account Suspension & Policy Enforcement:**
+   - **Blocking (`PATCH /v1/merchant/users/block`):**
+     - Requires a mandatory string `reason`.
+     - Sets `isBlockedByAdmin = true`.
+     - Immediately invalidates all active sessions in `UserSession`.
+     - Rejects any ongoing or future booking creation attempts.
+     - Writes an immutable audit record with the justification reason.
+   - **Unblocking (`PATCH /v1/merchant/users/unblock`):**
+     - Sets `isBlockedByAdmin = false`.
+     - Reinstates the passenger account to `ACTIVE` status.
+
+5. **Ride History & Booking Type Enums:**
+   - Allowed Booking Types: `NORMAL` (Local Ride), `OUTSTATION`, `AIRPORT`, `RENTAL`, `PARCEL`.
+   - Allowed Booking Statuses: `PENDING`, `ACCEPTED`, `ARRIVED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`.
+
+6. **Wallet Transaction Types & Inferred Methods:**
+   - Transaction Types: `CREDIT`, `DEBIT`.
+   - Inferred Business Types: `Ride Payment`, `Top Up`, `Referral Bonus`, `Promo Credit`, `Refund`.
+   - Payment Methods: `Wallet`, `Credit Card`, `UPI`, `System`.
+
+---
+
+## Key Files
+
+- **Route Definition:** [`src/api/v1/routes/merchant/users/merchantUsers.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/merchant/users/merchantUsers.routes.js)
+- **Controller:** [`src/api/v1/controller/merchant/manageUsers/manageUsers.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/merchant/manageUsers/manageUsers.controller.js)
+- **Helper Implementation:** [`src/api/v1/helper/merchant/manageUsers/manageUsers.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/merchant/manageUsers/manageUsers.helper.js)
+- **Formatters:** [`src/api/v1/formatters/admin/manageUsers/manageUsers.formatter.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/formatters/admin/manageUsers/manageUsers.formatter.js)
+- **Required RBAC Permissions:** `requireMerchantOperation('USER_MANAGEMENT', 'read' | 'create' | 'update' | 'block' | 'unblock' | 'export')`
+
+---
+
+## Detailed API Specifications
+
+### 1. List All Passengers
+- **Method:** `GET`
+- **Path:** `/v1/merchant/users/get-all`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Default | Allowed Enums / Values | Description |
+  |---|---|---|---|---|---|
+  | `page` | Integer | Optional | `1` | $\ge 1$ | Current pagination page index |
+  | `limit` | Integer | Optional | `10` | $1 - 100$ | Number of records per page |
+  | `status` | String (Enum) | Optional | `ALL` | `ALL`, `ACTIVE`, `INACTIVE`, `SUSPENDED`, `BLOCKED` | Filter by passenger account status |
+  | `search` | String | Optional | — | Any string | Searches across `firstName`, `lastName`, `email`, `phoneNo`, `displayId` |
+  | `cityId` | String (UUID) | Optional | — | Valid City UUID | Filter passengers residing in a specific operational city |
+  | `dateFrom` / `fromDate` | String (ISO) | Optional | — | `YYYY-MM-DD` | Start date filter for registration timestamp |
+  | `dateTo` / `toDate` | String (ISO) | Optional | — | `YYYY-MM-DD` | End date filter for registration timestamp |
+  | `minRating` | Number | Optional | — | $0.0 - 5.0$ | Filter passengers with driver rating $\ge$ minRating |
+  | `maxRating` | Number | Optional | — | $0.0 - 5.0$ | Filter passengers with driver rating $\le$ maxRating |
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Users fetched successfully",
+  "data": {
+    "users": [
+      {
+        "id": "cm2usr001",
+        "displayId": "USR-1082",
+        "name": "Pooja Verma",
+        "email": "pooja.verma@example.com",
+        "phone": "+919876543210",
+        "city": "Mumbai",
+        "tripCount": 28,
+        "rating": 4.9,
+        "spentAmount": 7840.50,
+        "walletBalance": 450.00,
+        "status": "ACTIVE",
+        "isBlocked": false,
+        "joinedAt": "2026-06-12T10:15:00.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 1420,
+      "page": 1,
+      "limit": 10,
+      "totalPages": 142
+    }
+  }
+}
+```
+
+---
+
+### 2. Manually Create Passenger Account
+- **Method:** `POST`
+- **Path:** `/v1/merchant/users/create`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Request Body Fields:**
+  | Field | Type | Required | Allowed Enums / Validation | Description |
+  |---|---|---|---|---|
+  | `fullName` | String | **Required** | Min 2 characters | Passenger's full name (Split into first & last name) |
+  | `phoneNo` | String | **Required** | Exact 10 digits | Mobile contact number |
+  | `countryCode` | String | Optional | e.g. `+91`, `+1` (Default `+91`) | International dialing prefix |
+  | `email` | String | Optional | Valid email format | Passenger email address |
+  | `gender` | String (Enum) | Optional | `MALE`, `FEMALE`, `OTHER` | Gender identification |
+  | `dateOfBirth` | String (Date) | Optional | `YYYY-MM-DD` | Date of birth |
+  | `cityId` | String (UUID) | Optional | Valid City ID | Operational city association |
+
+#### Request Body Example:
+```json
+{
+  "fullName": "Amit Singhania",
+  "phoneNo": "9811223344",
+  "countryCode": "+91",
+  "email": "amit.singhania@example.com",
+  "gender": "MALE",
+  "dateOfBirth": "1994-08-20",
+  "cityId": "cm2city001"
+}
+```
+
+#### Response Payload Preview (`201 Created`):
+```json
+{
+  "status": true,
+  "message": "User created successfully",
+  "data": {
+    "id": "cm2usr002",
+    "displayId": "USR-1083",
+    "fullName": "Amit Singhania",
+    "email": "amit.singhania@example.com",
+    "phoneNo": "9811223344",
+    "countryCode": "+91",
+    "status": "ACTIVE",
+    "walletBalance": 0.00,
+    "referralCode": "AMIT882"
+  }
+}
+```
+
+---
+
+### 3. Get Complete Passenger Details
+- **Method:** `GET`
+- **Path:** `/v1/merchant/users/details`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Description |
+  |---|---|---|---|
+  | `id` | String (UUID) | **Required** | The passenger's unique identifier (`passengerId`) |
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "User details fetched successfully",
+  "data": {
+    "id": "cm2usr001",
+    "displayId": "USR-1082",
+    "fullName": "Pooja Verma",
+    "email": "pooja.verma@example.com",
+    "phoneNo": "9876543210",
+    "countryCode": "+91",
+    "status": "ACTIVE",
+    "gender": "FEMALE",
+    "dateOfBirth": "1997-04-15",
+    "profilePic": "https://storage.rideswift.com/users/pooja.png",
+    "city": {
+      "id": "cm2city001",
+      "name": "Mumbai"
+    },
+    "wallet": {
+      "balance": 450.00,
+      "currency": "INR"
+    },
+    "stats": {
+      "totalBookings": 32,
+      "completedBookings": 28,
+      "cancelledBookings": 4,
+      "totalSpent": 7840.50,
+      "averageRating": 4.9
+    },
+    "blockDetails": null,
+    "createdAt": "2026-06-12T10:15:00.000Z"
+  }
+}
+```
+
+---
+
+### 4. Update Passenger Profile
+- **Method:** `PUT`
+- **Path:** `/v1/merchant/users/update`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Request Body Fields:**
+  | Field | Type | Required | Allowed Enums / Validation | Description |
+  |---|---|---|---|---|
+  | `id` / `userId` | String (UUID) | **Required** | Valid passenger UUID | Target passenger ID |
+  | `fullName` | String | Optional | Min 2 chars | Updated full name |
+  | `phoneNo` | String | Optional | Exact 10 digits | Updated phone number |
+  | `countryCode` | String | Optional | e.g. `+91` | Dialing code |
+  | `email` | String | Optional | Valid email | Updated email |
+  | `gender` | String (Enum) | Optional | `MALE`, `FEMALE`, `OTHER` | Gender |
+  | `dateOfBirth` | String (Date) | Optional | `YYYY-MM-DD` | Date of birth |
+  | `cityId` | String (UUID) | Optional | Valid City ID | City |
+  | `status` | String (Enum) | Optional | `ACTIVE`, `INACTIVE`, `SUSPENDED` | Account lifecycle state |
+
+#### Request Body Example:
+```json
+{
+  "id": "cm2usr001",
+  "fullName": "Pooja V. Sharma",
+  "email": "pooja.sharma@example.com",
+  "gender": "FEMALE",
+  "cityId": "cm2city001",
+  "status": "ACTIVE"
+}
+```
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "User updated successfully",
+  "data": {
+    "id": "cm2usr001",
+    "displayId": "USR-1082",
+    "fullName": "Pooja V. Sharma",
+    "email": "pooja.sharma@example.com",
+    "status": "ACTIVE"
+  }
+}
+```
+
+---
+
+### 5. Block Passenger Account
+- **Method:** `PATCH`
+- **Path:** `/v1/merchant/users/block`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Request Body Fields:**
+  | Field | Type | Required | Validation | Description |
+  |---|---|---|---|---|
+  | `id` / `userId` | String (UUID) | **Required** | Valid passenger UUID | Target passenger ID |
+  | `reason` | String | **Required** | Min 3 characters | Administrative justification for account suspension |
+
+#### Request Body Example:
+```json
+{
+  "id": "cm2usr001",
+  "reason": "Repeated fraudulent ride cancellations after driver arrival"
+}
+```
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "User blocked successfully",
+  "data": {
+    "id": "cm2usr001",
+    "status": "BLOCKED",
+    "isBlocked": true,
+    "blockReason": "Repeated fraudulent ride cancellations after driver arrival"
+  }
+}
+```
+
+---
+
+### 6. Unblock Passenger Account
+- **Method:** `PATCH`
+- **Path:** `/v1/merchant/users/unblock`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Request Body Fields:**
+  | Field | Type | Required | Description |
+  |---|---|---|---|
+  | `id` / `userId` | String (UUID) | **Required** | Target passenger ID to reinstate |
+
+#### Request Body Example:
+```json
+{
+  "id": "cm2usr001"
+}
+```
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "User unblocked successfully",
+  "data": {
+    "id": "cm2usr001",
+    "status": "ACTIVE",
+    "isBlocked": false
+  }
+}
+```
+
+---
+
+### 7. Passenger Ride History
+- **Method:** `GET`
+- **Path:** `/v1/merchant/users/ride-history`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Allowed Enums / Values | Description |
+  |---|---|---|---|---|
+  | `userId` | String (UUID) | **Required** | Valid passenger UUID | Passenger whose ride history is requested |
+  | `bookingType` | String (Enum) | Optional | `NORMAL`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL` | Filter by service type |
+  | `fromDate` | String (ISO) | Optional | `YYYY-MM-DD` | Start date filter |
+  | `toDate` | String (ISO) | Optional | `YYYY-MM-DD` | End date filter |
+  | `page` | Integer | Optional | Default `1` | Pagination page |
+  | `limit` | Integer | Optional | Default `10` | Records per page |
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Ride history fetched successfully",
+  "data": {
+    "items": [
+      {
+        "bookingId": "cm2bk0099",
+        "displayId": "BK-9912",
+        "bookingType": "NORMAL",
+        "rideType": "local",
+        "status": "COMPLETED",
+        "route": "Terminal 2, Mumbai Airport \u2192 Bandra Kurla Complex",
+        "fare": 320.00,
+        "finalFare": 320.00,
+        "createdAt": "2026-09-18T14:30:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 28,
+      "totalPages": 3
+    }
+  }
+}
+```
+
+---
+
+### 8. Passenger Wallet Transactions
+- **Method:** `GET`
+- **Path:** `/v1/merchant/users/wallet-transactions`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+- **Query Parameters:**
+  | Parameter | Type | Required | Allowed Values | Description |
+  |---|---|---|---|---|
+  | `userId` | String (UUID) | **Required** | Valid passenger UUID | Target passenger ID |
+  | `fromDate` | String (ISO) | Optional | `YYYY-MM-DD` | Start date |
+  | `toDate` | String (ISO) | Optional | `YYYY-MM-DD` | End date |
+  | `page` | Integer | Optional | Default `1` | Page index |
+  | `limit` | Integer | Optional | Default `10` | Records per page |
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Wallet transactions fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "cm2tx001",
+        "amount": 320.00,
+        "type": "DEBIT",
+        "transactionType": "Ride Payment",
+        "method": "Wallet",
+        "balanceAfter": 450.00,
+        "description": "Payment for booking BK-9912",
+        "createdAt": "2026-09-18T15:15:00.000Z"
+      },
+      {
+        "id": "cm2tx002",
+        "amount": 500.00,
+        "type": "CREDIT",
+        "transactionType": "Top Up",
+        "method": "Credit Card",
+        "balanceAfter": 770.00,
+        "description": "Wallet top up via Payment Gateway",
+        "createdAt": "2026-09-15T09:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 12,
+      "totalPages": 2
+    }
+  }
+}
+```
+
+---
+
+### 9. Reporting & Export Endpoints
+
+The User Management module provides streaming Excel (`.xlsx`) export capabilities for compliance, accounting, and rider cohort analytics.
+
+---
+
+### 9.1 Export Master Passenger Roster
+
+`GET /v1/merchant/users/export`
+
+Streams a formatted, multi-column Excel spreadsheet of registered passengers matching the caller's applied filters.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `search` | `string` | Optional | None | Free text string | Case-insensitive filter matching rider display ID, name, email, or phone. |
+| `status` | `string` | Optional | None | `ACTIVE`, `INACTIVE`, `SUSPENDED`, `BLOCKED` | Account lifecycle state filter. |
+| `cityId` | `string` | Optional | None | City UUID | Filter passengers registered in a specific city. |
+| `fromDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Lower bound registration date filter. |
+| `toDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Upper bound registration date filter. |
+
+#### Streaming Response Headers
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+Content-Disposition: attachment; filename="manage-users-2026-03-01.xlsx"
+```
+
+#### Generated Spreadsheet Columns & Formatting
+
+| Column Header | Key / Data Type | Formatting / Width | Description |
+|---|---|---|---|
+| `Rider ID` | `string` | Width: 16 | Unique passenger code (e.g. `USR-1082`). |
+| `Full Name` | `string` | Width: 24 | Passenger full name. |
+| `Email` | `string` | Width: 30 | Contact email. |
+| `Phone` | `string` | Width: 18 | Contact phone number. |
+| `City` | `string` | Width: 18 | Primary operating city. |
+| `Trips` | `integer` | Width: 12, Format: `0` | Total completed ride count. |
+| `Rating` | `decimal` | Width: 12, Format: `0.0` | Average star rating. |
+| `Spent Amount` | `decimal` | Width: 16, Format: `0.00` | Lifetime passenger spend in INR. |
+| `Wallet` | `decimal` | Width: 14, Format: `0.00` | Current in-app wallet balance. |
+| `Status` | `string` | Width: 14, Centered | Color-coded status badge (`ACTIVE` green, `BLOCKED` red). |
+| `Joined At` | `timestamp` | Width: 24, Format: `dd mmm yyyy, hh:mm AM/PM` | Account registration timestamp. |
+
+#### Business Logic
+- Resolves tenant boundary from `req.merchantId`.
+- Fetches all matching passenger profiles with aggregated booking counts, wallet balances, and ratings.
+- Dynamically colors status cells (`ACTIVE` filled light green, `BLOCKED` light red).
+- Streams Excel binary directly to the HTTP response buffer.
+
+---
+
+### 9.2 Export Passenger Ride History
+
+`GET /v1/merchant/users/ride-history/export`
+
+Exports the comprehensive trip ledger for a specific passenger as an Excel workbook.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `userId` | `string` | **Required** | None | Passenger UUID | Target passenger identifier (`passengerId`). |
+| `search` | `string` | Optional | None | Free text string | Filter by booking ID or pickup/drop address text. |
+| `status` | `string` | Optional | None | `COMPLETED`, `CANCELLED`, `REJECTED` | Trip status filter. |
+| `rideType` | `string` | Optional | None | `local`, `airport`, `rental`, `outstation`, `parcel` | Service category filter. |
+| `bookingType` | `string` | Optional | None | `NORMAL`, `SCHEDULED`, `RENTAL` | Booking workflow filter. |
+| `fromDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Lower bound trip date filter. |
+| `toDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Upper bound trip date filter. |
+
+#### Streaming Response Headers
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+Content-Disposition: attachment; filename="manage-user-rides-2026-03-01.xlsx"
+```
+
+#### Generated Spreadsheet Columns & Formatting
+
+| Column Header | Key / Data Type | Formatting / Width | Description |
+|---|---|---|---|
+| `Ride ID` | `string` | Width: 16 | Booking display ID (e.g. `BK-9912`). |
+| `Route` | `string` | Width: 42 | Pickup address → Dropoff address. |
+| `Type` | `string` | Width: 16 | Service type (e.g. `LOCAL`, `AIRPORT`). |
+| `Fare` | `decimal` | Width: 14, Format: `0.00` | Billed fare in INR. |
+| `Status` | `string` | Width: 18, Centered | Booking lifecycle status. |
+| `Date` | `timestamp` | Width: 24, Format: `dd mmm yyyy, hh:mm AM/PM` | Trip completion timestamp. |
+
+#### Business Logic
+- Verifies that `userId` exists and belongs to `req.merchantId`. Returns `404 Not Found` if missing.
+- Gathers all matching bookings from `Booking` table.
+- Formats currency and date fields with Excel numeric formatting.
+
+---
+
+### 9.3 Export Passenger Wallet Transactions
+
+`GET /v1/merchant/users/wallet-transactions/export`
+
+Exports all wallet ledger credits, debits, refunds, and ride payments for a specific passenger.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `userId` | `string` | **Required** | None | Passenger UUID | Target passenger identifier (`passengerId`). |
+| `search` | `string` | Optional | None | Free text string | Filter by description or transaction reference ID. |
+| `type` | `string` | Optional | None | `CREDIT`, `DEBIT` | Transaction direction filter. |
+| `fromDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Lower bound date. |
+| `toDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Upper bound date. |
+
+#### Streaming Response Headers
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+Content-Disposition: attachment; filename="manage-user-wallet-transactions-2026-03-01.xlsx"
+```
+
+#### Generated Spreadsheet Columns & Formatting
+
+| Column Header | Key / Data Type | Formatting / Width | Description |
+|---|---|---|---|
+| `Type` | `string` | Width: 24 | Transaction description type (e.g. `Ride Payment`, `Top Up`). |
+| `Amount` | `decimal` | Width: 16, Format: `0.00` | Monetary amount (Red negative for DEBIT, Green positive for CREDIT). |
+| `Method` | `string` | Width: 18 | Payment method (`Wallet`, `Credit Card`, `UPI`). |
+| `Date` | `timestamp` | Width: 22, Format: `dd mmm yyyy` | Transaction date. |
+| `Description` | `string` | Width: 36 | Contextual booking or top-up reference note. |
+
+#### Business Logic
+- Verifies that `userId` exists and belongs to `req.merchantId`. Returns `404 Not Found` if missing.
+- Formats debits as negative red text and credits as positive green bold text in Excel.
+- Streams binary workbook directly to client.
+
+---
+
+## UI Representation & Flow
+
+1. **User Roster Screen:**
+   - Filter bar with Status dropdown (`ALL`, `ACTIVE`, `INACTIVE`, `SUSPENDED`, `BLOCKED`), City selector, and Search bar.
+   - Interactive table with Passenger ID, Name, Phone, City, Completed Rides, Wallet Balance, Rating, Status badge, and Context Menu.
+2. **User Profile Drawer:**
+   - Top Header: Passenger avatar, name, display ID, and quick account action buttons (`Edit`, `Block`, `Export`).
+   - Tab 1: **Dossier & Stats** (Total bookings, completed vs cancelled, total spent, rating).
+   - Tab 2: **Ride History** (Trip feed with service badge, route, fare, and timestamp).
+   - Tab 3: **Wallet Ledger** (Credit/debit list with transaction type and balance after).
+3. **Block Confirmation Dialog:**
+   - Captures mandatory reason text before calling the block API.

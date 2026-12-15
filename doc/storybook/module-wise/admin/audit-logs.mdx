@@ -1,0 +1,90 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/Audit Logs" />
+
+# Audit Logs
+
+## Purpose
+
+The **Audit Logs** module provides a tamper-proof, chronological audit trail of all high-impact actions executed by administrative users across the SaaS ecosystem. It captures who initiated the change, what was changed (with before and after JSON snapshots), when it occurred, and the client's network IP address.
+
+## Scope
+
+- **Comprehensive Security Tracking:** Records administrative events including merchant onboarding, status toggles (blocking/unblocking), role modifications, plan alterations, and platform setting tweaks.
+- **State Diff Inspection:** Stores exact `oldValue` and `newValue` snapshots for deep forensic analysis.
+- **Compliance Export:** Export audit logs into CSV/Excel reports for compliance and internal audits.
+- **Log Retention & Purge:** Ability for Super Admins to clear or archive historical logs based on retention policies.
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/admin/rbac/rbac.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/rbac/rbac.routes.js) (Audit endpoints mounted under `/v1/rbac/audit-logs`)
+- **Controller:** [`src/api/v1/controller/admin/rbac/rbac.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/rbac/rbac.controller.js)
+- **Helper:** [`src/api/v1/helper/admin/audit/adminAudit.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/audit/adminAudit.helper.js)
+- **RBAC Module:** [`src/api/v1/constants/rbac.constant.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/constants/rbac.constant.js) (`rbacModules.AUDIT`)
+
+## API Endpoints
+
+### 1. List Admin Audit Logs
+- **Method:** `GET`
+- **Path:** `/v1/rbac/audit-logs`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+- **Query Parameters:**
+  - `page` (Integer, default 1)
+  - `limit` (Integer, default 10)
+  - `module` (String, e.g. `MERCHANTS`, `PLANS`, `RBAC`, `SETTINGS`, `VEHICLES`)
+  - `action` (String, e.g. `CREATE`, `UPDATE`, `BLOCK`, `UNBLOCK`)
+  - `adminId` (String)
+  - `dateFrom` (ISO Date)
+  - `dateTo` (ISO Date)
+  - `search` (String)
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Audit logs fetched successfully",
+  "data": {
+    "logs": [
+      {
+        "id": "cm2audit001",
+        "module": "MERCHANTS",
+        "action": "BLOCK_MERCHANT",
+        "entityId": "cm2merch001",
+        "status": "SUCCESS",
+        "description": "Suspended merchant QuickCity Cabs due to KYC dispute",
+        "ipAddress": "192.168.1.45",
+        "performedBy": {
+          "fullName": "Super Admin",
+          "email": "admin@rideswift.com",
+          "role": "SUPER_ADMIN"
+        },
+        "oldValue": {
+          "status": "ACTIVE"
+        },
+        "newValue": {
+          "status": "BLOCKED",
+          "blockReason": "KYC dispute"
+        },
+        "createdAt": "2026-09-18T11:45:10.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 128,
+      "page": 1,
+      "limit": 10,
+      "totalPages": 13
+    }
+  }
+}
+```
+
+### 2. Audit Trail Inspection & Maintenance
+- `GET /v1/rbac/audit-logs/:id` — Retrieve detailed record including raw JSON state diffs (`oldValue`, `newValue`).
+- `GET /v1/rbac/audit-logs/export` — Stream CSV/Excel file of audit log entries matching applied filters.
+- `DELETE /v1/rbac/audit-logs` — Purge audit logs within a date range (Super Admin restricted).
+
+## UI Panel Representation
+
+- **Audit Logs Table:** Timestamp, Admin User Avatar & Name, Target Module Chip, Action Type Pill, Target Entity ID, Client IP, Status Badge (`SUCCESS` / `FAILED`), and "View Diff" Action Button.
+- **Audit Diff Modal:** Visual side-by-side comparison showing before and after states for modified records.
+- **Filter Toolbar:** Module Selector Dropdown, Action Type Selector, Admin Staff Picker, Date Range Picker, and Export Button.

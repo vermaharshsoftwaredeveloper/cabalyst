@@ -1,0 +1,159 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Bank Details" />
+
+# Driver Bank Details & Payout Accounts Management
+
+The **Driver Bank Details Module** governs settlement destination configuration, automated weekly payout accounts, bank account verification (Account Number, IFSC, Account Holder Name), UPI Virtual Payment Addresses (VPA), and security masking for financial data protection.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All driver bank details endpoints under `/v1/driverBankDetails` are protected by enterprise middlewares:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Confirms driver account is in good standing.
+- `requireAnyRole(['DRIVER'])`: Enforces role-based isolation, restricting endpoint access exclusively to registered drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS subscription entitles mobile driver app access.
+
+---
+
+## 1. Driver Bank Account & Payout APIs
+
+### 1.1 Get Driver Bank Details
+
+`GET /v1/driverBankDetails`
+
+Retrieves the authenticated driver's configured payout account credentials with automated number masking for security.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves calling driver identity from `req.user.uid`.
+- Queries `DriverBankDetail` table where `driverId = validation.data.driverId`.
+- Applies security masking on sensitive numbers:
+  - Account Number: Masks all except last 4 digits (e.g. `******4242`).
+  - Associated Phone Number: Masks all except last 4 digits (e.g. `******3210`).
+- Returns structured payout details or `null` if no account is provisioned yet.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver bank details fetched successfully.",
+  "data": {
+    "bankDetails": {
+      "id": "bank_991823aabb",
+      "driverId": "usr_drv_881923aabbcc",
+      "accountHolderName": "Vikram Singh",
+      "bankName": "HDFC Bank Ltd",
+      "accountNumber": "501004928174242",
+      "maskedAccountNumber": "***********4242",
+      "ifsc": "HDFC0000128",
+      "associatedPhoneNumber": "9876543210",
+      "maskedAssociatedPhoneNumber": "******3210",
+      "upiId": "vikram.singh@okhdfcbank",
+      "isPrimary": true,
+      "createdAt": "2026-01-15T10:00:00.000Z",
+      "updatedAt": "2026-03-21T11:45:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.2 Upsert Driver Bank Details
+
+`PUT /v1/driverBankDetails`
+
+Creates or updates the driver's bank account credentials and UPI payout handle for earnings settlements.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "accountHolderName": "Vikram Singh",
+  "bankName": "State Bank of India",
+  "accountNumber": "20489182741",
+  "ifsc": "SBIN0001234",
+  "associatedPhoneNumber": "9876543210",
+  "upiId": "vikram.singh@oksbi",
+  "isPrimary": true
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `accountHolderName` | `string` | **Required** | None | Min: 1 char | Legal beneficiary name matching bank records. |
+| `bankName` | `string` | **Required** | None | Min: 1 char | Commercial banking institution name. |
+| `accountNumber` | `string` | **Required** | None | Min: 4 digits | Driver bank account number. |
+| `ifsc` | `string` | **Required** | None | 11 chars format | Indian Financial System Code (IFSC) branch identifier. |
+| `associatedPhoneNumber` | `string` | **Required** | None | Min: 7 chars | Registered phone number linked to bank account. |
+| `upiId` | `string` | Optional | None | Min: 3 chars, or null | UPI Virtual Payment Address (e.g. `user@upi`). |
+| `isPrimary` | `boolean` | Optional | `true` | `true` or `false` | Sets this instrument as primary settlement destination. |
+
+#### Business Logic
+- Validates payload with `bankDetailsSchema` (Zod schema).
+- Checks driver context and account validity.
+- Upserts the `DriverBankDetail` table: creates record if absent, or overwrites existing credentials on update.
+- Returns formatted bank details including masked numbers.
+
+#### Response Preview (`201 Created` / `200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver bank details updated successfully.",
+  "data": {
+    "bankDetails": {
+      "id": "bank_991823aabb",
+      "driverId": "usr_drv_881923aabbcc",
+      "accountHolderName": "Vikram Singh",
+      "bankName": "State Bank of India",
+      "accountNumber": "20489182741",
+      "maskedAccountNumber": "*******2741",
+      "ifsc": "SBIN0001234",
+      "associatedPhoneNumber": "9876543210",
+      "maskedAssociatedPhoneNumber": "******3210",
+      "upiId": "vikram.singh@oksbi",
+      "isPrimary": true,
+      "createdAt": "2026-01-15T10:00:00.000Z",
+      "updatedAt": "2026-03-22T12:00:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Delete Driver Bank Details
+
+`DELETE /v1/driverBankDetails`
+
+Removes the driver's saved bank account and UPI details from the platform.
+
+#### Path & Query Parameters / Request Body
+
+This endpoint takes no parameters and an empty request body `{}`.
+
+#### Business Logic
+- Confirms caller identity and driver ownership.
+- Deletes record from `DriverBankDetail`.
+- Returns confirmation message.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver bank details deleted successfully.",
+  "data": null
+}
+```

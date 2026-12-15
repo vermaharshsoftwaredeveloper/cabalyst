@@ -1,0 +1,839 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Content Management" />
+
+# Merchant Content Management System (CMS) & Info Pages
+
+The **Content Management Module** gives merchant operators full editorial and publication control over in-app legal agreements, privacy policies, passenger and driver FAQs, mobile application brand splash images, and standalone custom webview info pages. It encompasses two interrelated subsystems:
+1. **CMS Core Engine (`/v1/merchant/cms`)**: Default legal policies, FAQ knowledge base, and brand splash media assets.
+2. **Custom Info Pages Engine (`/v1/merchant/infoPage`)**: Dynamic merchant-authored webview pages (such as safety guidelines, corporate fare agreements, or luggage policies) linked directly into customer and driver mobile apps.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/cms` and `/v1/merchant/infoPage` are secured by enterprise security middlewares:
+- `authMiddleware`: Validates JWT token from the bearer authorization header and extracts `req.user`.
+- `requireActiveAccount()`: Validates that the caller's account status is `ACTIVE`.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Verifies operational permissions.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant isolation.
+- `requireMerchantWebAccess()`: Verifies that the tenant's plan grants Web Dashboard capabilities.
+- `requireMerchantOperation('CMS', 'read' | 'create' | 'update' | 'delete')`: Enforces granular capability flags for CMS endpoints.
+
+---
+
+## 1. CMS Core Content & Legal Policies (`/v1/merchant/cms/content`)
+
+### 1.1 Get CMS Statistics
+
+`GET /v1/merchant/cms/content/stats`
+
+Retrieves an aggregate operational overview of published legal documents, draft counts, total page view impressions, and total FAQ articles.
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Checks if the merchant has seeded content. If it is a newly onboarded tenant, automatically executes on-demand seeding with 4 default policy templates (`About Us`, `Terms and Conditions`, `Privacy Policy`, and `Refund Policy`).
+- Computes aggregate views across all documents using Prisma `aggregate._sum.views`.
+- Computes total published vs draft documents.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Stats fetched successfully",
+  "data": {
+    "totalContent": 4,
+    "published": 4,
+    "drafts": 0,
+    "totalViews": 29208
+  }
+}
+```
+
+---
+
+### 1.2 List Content Pages
+
+`GET /v1/merchant/cms/content`
+
+Fetches a paginated, filterable catalog of policy documents and informational pages.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Current page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Documents per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive filter matching `title`, `urlSlug`, or `author`. |
+| `status` | `string` | Optional | None | `published`, `draft` | Document lifecycle status filter. |
+| `contentType` | `string` | Optional | None | `page`, `terms`, `policy` | Content categorization filter. |
+
+#### Business Logic
+- Scopes search strictly to the tenant's `merchantId`.
+- Automatically initializes defaults if missing.
+- Orders records by `updatedAt: 'desc'`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Content fetched successfully",
+  "data": {
+    "rows": [
+      {
+        "id": "CMS-DELH-0001",
+        "merchantId": "mer_491823",
+        "title": "About Us",
+        "contentType": "page",
+        "urlSlug": "/about-us",
+        "content": "<h1>About Us</h1><p>Welcome to Metro Fleet Mobility.</p>",
+        "author": "Admin",
+        "status": "published",
+        "views": 12453,
+        "isSystemDefault": true,
+        "createdAt": "2026-02-15T10:00:00.000Z",
+        "updatedAt": "2026-02-15T10:00:00.000Z"
+      },
+      {
+        "id": "CMS-DELH-0002",
+        "merchantId": "mer_491823",
+        "title": "Terms and Conditions",
+        "contentType": "terms",
+        "urlSlug": "/terms-and-conditions",
+        "content": "<h1>Terms and Conditions</h1><p>Please read these terms carefully before booking.</p>",
+        "author": "Legal Team",
+        "status": "published",
+        "views": 8934,
+        "isSystemDefault": true,
+        "createdAt": "2026-02-18T14:30:00.000Z",
+        "updatedAt": "2026-02-18T14:30:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 2,
+      "page": 1,
+      "limit": 10,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Get Content Details by ID
+
+`GET /v1/merchant/cms/content/:id`
+
+Retrieves the complete document body, rich text HTML markup, and view counter for a specific CMS record.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Content ID string (e.g. `CMS-DELH-0002`) | Unique identifier of the target CMS document. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Scopes lookup strictly to `merchantId` and `id`.
+- Returns `404 Not Found` if no matching record exists under the tenant.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Content fetched successfully",
+  "data": {
+    "id": "CMS-DELH-0002",
+    "merchantId": "mer_491823",
+    "title": "Terms and Conditions",
+    "contentType": "terms",
+    "urlSlug": "/terms-and-conditions",
+    "content": "<h1>Terms and Conditions</h1><p>Please read these terms and conditions carefully before booking rides through Metro Fleet Mobility.</p><h3>1. Passenger Conduct</h3><p>Passengers must observe civil conduct during transit.</p>",
+    "author": "Legal Team",
+    "status": "published",
+    "views": 8934,
+    "isSystemDefault": true,
+    "createdAt": "2026-02-18T14:30:00.000Z",
+    "updatedAt": "2026-02-18T14:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.4 Update Content Document
+
+`PUT /v1/merchant/cms/content/:id`
+
+Updates legal text, URL slug, categorization, publication state, or document author of an existing CMS record.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Content ID string | Target document ID to update. |
+
+#### Multi-Variant Request Payloads (Rule 10 Mandate)
+
+---
+
+#### Variant A: Terms & Conditions Revision
+
+Revises terms of service, passenger carriage conditions, and cancellation policies.
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | Optional | Non-empty string | Updated legal document title. |
+| `urlSlug` | `string` | Optional | Must start with `/`, unique within tenant | Slug for webview/mobile deep linking. |
+| `contentType` | `string` | Optional | `terms`, `policy`, `page` | Document classification. |
+| `content` | `string` | Optional | Valid HTML string | Full rich text content payload. |
+| `author` | `string` | Optional | String | Author name or legal department title. |
+| `status` | `string` | Optional | `published`, `draft` | Publication lifecycle status. |
+
+##### Request Body Preview
+
+```json
+{
+  "title": "Terms and Conditions of Ride Carriage",
+  "urlSlug": "/terms-and-conditions",
+  "contentType": "terms",
+  "content": "<h1>Terms and Conditions</h1><p>Updated terms effective March 2026. Driver cancellation charges apply after 5 minutes of dispatch.</p><h3>1. Passenger Obligations</h3><p>Riders agree to comply with luggage weight limits and safety directives.</p>",
+  "author": "Legal Operations Head",
+  "status": "published"
+}
+```
+
+##### Business Logic
+- Verifies document exists under `merchantId`. Returns `404 Not Found` if missing.
+- If `urlSlug` is changed, verifies that another record under this tenant does not already use that slug. Returns `400 Bad Request` if duplicate.
+- Updates database row and returns updated record.
+
+##### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Content updated successfully",
+  "data": {
+    "id": "CMS-DELH-0002",
+    "merchantId": "mer_491823",
+    "title": "Terms and Conditions of Ride Carriage",
+    "contentType": "terms",
+    "urlSlug": "/terms-and-conditions",
+    "content": "<h1>Terms and Conditions</h1><p>Updated terms effective March 2026. Driver cancellation charges apply after 5 minutes of dispatch.</p><h3>1. Passenger Obligations</h3><p>Riders agree to comply with luggage weight limits and safety directives.</p>",
+    "author": "Legal Operations Head",
+    "status": "published",
+    "views": 8934,
+    "isSystemDefault": true,
+    "updatedAt": "2026-03-01T12:00:00.000Z"
+  }
+}
+```
+
+---
+
+#### Variant B: Privacy Policy Revision
+
+Updates customer data disclosures, background location tracking usage, and personal data retention policies.
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | Optional | Non-empty string | Document title. |
+| `urlSlug` | `string` | Optional | Unique slug | Mobile webview route. |
+| `contentType` | `string` | Optional | Must be `policy` | Category classification. |
+| `content` | `string` | Optional | Valid HTML string | Privacy policy text. |
+| `author` | `string` | Optional | String | DPO name or department. |
+| `status` | `string` | Optional | `published`, `draft` | Publication state. |
+
+##### Request Body Preview
+
+```json
+{
+  "title": "Customer Data & Privacy Policy",
+  "urlSlug": "/privacy-policy",
+  "contentType": "policy",
+  "content": "<h1>Privacy Policy</h1><p>We collect background location data during active ride bookings strictly to calculate accurate trip distance, route safety, and emergency response.</p>",
+  "author": "Data Protection Officer",
+  "status": "published"
+}
+```
+
+##### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Content updated successfully",
+  "data": {
+    "id": "CMS-DELH-0003",
+    "merchantId": "mer_491823",
+    "title": "Customer Data & Privacy Policy",
+    "contentType": "policy",
+    "urlSlug": "/privacy-policy",
+    "content": "<h1>Privacy Policy</h1><p>We collect background location data during active ride bookings strictly to calculate accurate trip distance, route safety, and emergency response.</p>",
+    "author": "Data Protection Officer",
+    "status": "published",
+    "views": 7821,
+    "isSystemDefault": true,
+    "updatedAt": "2026-03-01T12:05:00.000Z"
+  }
+}
+```
+
+---
+
+## 2. In-App Frequently Asked Questions (`/v1/merchant/cms/faqs`)
+
+### 2.1 Create FAQ
+
+`POST /v1/merchant/cms/faqs`
+
+Provisions a new help center knowledge base article for passenger or driver mobile apps.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `question` | `string` | **Required** | Trimmed, non-empty | Help center question text. |
+| `answer` | `string` | **Required** | Trimmed, non-empty string or HTML | Detailed resolution steps or answer text. |
+| `category` | `string` | Optional | Default `"general"`, allowed: `"general"`, `"riders"`, `"drivers"`, `"payments"` | Subject categorization. |
+| `displayOrder` | `integer` | Optional | Integer >= `1` (Default: `1`) | Sorting priority order on mobile apps. |
+
+#### Request Body Preview
+
+```json
+{
+  "question": "How do I download a GST tax invoice for my completed trip?",
+  "answer": "Navigate to Trip History in your customer app, select the completed booking, and tap Download Tax Invoice to receive a PDF copy immediately.",
+  "category": "payments",
+  "displayOrder": 1
+}
+```
+
+#### Business Logic
+- Scopes record to `merchantId`.
+- Auto-generates an ID formatted as `FAQ-<MERCHANT_PREFIX>-<TIMESTAMP>`.
+- Normalizes `category` to lowercase.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "FAQ created successfully",
+  "data": {
+    "id": "FAQ-DELH-1789823456789",
+    "merchantId": "mer_491823",
+    "question": "How do I download a GST tax invoice for my completed trip?",
+    "answer": "Navigate to Trip History in your customer app, select the completed booking, and tap Download Tax Invoice to receive a PDF copy immediately.",
+    "category": "payments",
+    "displayOrder": 1,
+    "createdAt": "2026-03-01T12:10:00.000Z",
+    "updatedAt": "2026-03-01T12:10:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.2 List FAQs
+
+`GET /v1/merchant/cms/faqs`
+
+Fetches a paginated, sorted list of FAQ articles for help center administration.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Current page number. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Items per page. |
+| `category` | `string` | Optional | None | `general`, `riders`, `drivers`, `payments` | Filter by topic category. |
+| `search` | `string` | Optional | None | Free text string | Matches keywords in `question` or `answer`. |
+
+#### Business Logic
+- Scopes results strictly to `merchantId`.
+- Orders results primarily by `displayOrder: 'asc'`, then `createdAt: 'desc'`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "FAQs fetched successfully",
+  "data": {
+    "rows": [
+      {
+        "id": "FAQ-DELH-1789823456789",
+        "merchantId": "mer_491823",
+        "question": "How do I download a GST tax invoice for my completed trip?",
+        "answer": "Navigate to Trip History in your customer app, select the completed booking, and tap Download Tax Invoice to receive a PDF copy immediately.",
+        "category": "payments",
+        "displayOrder": 1,
+        "createdAt": "2026-03-01T12:10:00.000Z",
+        "updatedAt": "2026-03-01T12:10:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 1,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2.3 Get Single FAQ Details
+
+`GET /v1/merchant/cms/faqs/:id`
+
+Retrieves the question, answer, category, and display order rank for a specific FAQ article.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | FAQ ID string | Unique identifier of the target FAQ item. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Verifies record exists under `merchantId`. Returns `404 Not Found` if missing.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "FAQ fetched successfully",
+  "data": {
+    "id": "FAQ-DELH-1789823456789",
+    "merchantId": "mer_491823",
+    "question": "How do I download a GST tax invoice for my completed trip?",
+    "answer": "Navigate to Trip History in your customer app, select the completed booking, and tap Download Tax Invoice to receive a PDF copy immediately.",
+    "category": "payments",
+    "displayOrder": 1,
+    "createdAt": "2026-03-01T12:10:00.000Z",
+    "updatedAt": "2026-03-01T12:10:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.4 Update FAQ
+
+`PUT /v1/merchant/cms/faqs/:id`
+
+Modifies the question text, resolution answer, category, or display ordering of an existing FAQ item.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | FAQ ID string | Target FAQ identifier. |
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `question` | `string` | Optional | Non-empty string | Updated question text. |
+| `answer` | `string` | Optional | Non-empty string | Updated answer text. |
+| `category` | `string` | Optional | `general`, `riders`, `drivers`, `payments` | Updated category. |
+| `displayOrder` | `integer` | Optional | Integer >= `1` | Updated sorting priority. |
+
+#### Request Body Preview
+
+```json
+{
+  "question": "How do I obtain a GST invoice for completed corporate rides?",
+  "answer": "Go to Trip History, select the ride, and tap Download Tax Invoice. Invoices can also be sent monthly via email from Account Settings.",
+  "category": "payments",
+  "displayOrder": 2
+}
+```
+
+#### Business Logic
+- Scopes update to `merchantId` and `id`. Returns `404 Not Found` if missing.
+- Updates provided fields in `CmsFaq` and returns the updated entity.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "FAQ updated successfully",
+  "data": {
+    "id": "FAQ-DELH-1789823456789",
+    "merchantId": "mer_491823",
+    "question": "How do I obtain a GST invoice for completed corporate rides?",
+    "answer": "Go to Trip History, select the ride, and tap Download Tax Invoice. Invoices can also be sent monthly via email from Account Settings.",
+    "category": "payments",
+    "displayOrder": 2,
+    "createdAt": "2026-03-01T12:10:00.000Z",
+    "updatedAt": "2026-03-01T12:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.5 Delete FAQ
+
+`DELETE /v1/merchant/cms/faqs/:id`
+
+Permanently removes a knowledge base article from the merchant's customer and driver portals.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | FAQ ID string | Target FAQ identifier to delete. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no parameters and no request body.
+
+#### Business Logic
+- Verifies existence and tenant isolation of the FAQ item.
+- Permanently deletes the record from `CmsFaq`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "FAQ deleted successfully",
+  "data": null
+}
+```
+
+---
+
+## 3. Brand Media & Splash Screen Assets (`/v1/merchant/cms/media`)
+
+### 3.1 Get Splash Media Assets
+
+`GET /v1/merchant/cms/media`
+
+Retrieves the public CDN URLs of customer and driver mobile application startup splash screens.
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Looks up the media record (`MED-DEFAULT-<MERCHANT_ID>`).
+- If no record exists yet, auto-initializes the row with default storage URLs.
+- Returns `customer_splash_image` and `driver_splash_image`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Media fetched successfully",
+  "data": {
+    "customer_splash_image": "https://storage.googleapis.com/gcc-bucket/media/metrofleet_passenger_splash.png",
+    "driver_splash_image": "https://storage.googleapis.com/gcc-bucket/media/metrofleet_driver_splash.png"
+  }
+}
+```
+
+---
+
+### 3.2 Update Splash Media Assets
+
+`PUT /v1/merchant/cms/media`
+
+Updates the dynamic CDN asset URLs rendered on passenger and driver mobile apps upon application boot.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `customer_splash_image` | `string` | Optional | Valid HTTPS URL string | Public CDN URL for customer app splash graphic. |
+| `driver_splash_image` | `string` | Optional | Valid HTTPS URL string | Public CDN URL for driver app splash graphic. |
+
+#### Request Body Preview
+
+```json
+{
+  "customer_splash_image": "https://storage.googleapis.com/gcc-bucket/media/metrofleet_spring2026_customer.png",
+  "driver_splash_image": "https://storage.googleapis.com/gcc-bucket/media/metrofleet_spring2026_driver.png"
+}
+```
+
+#### Business Logic
+- Updates `CmsMedia` for `merchantId`.
+- Changes take effect dynamically the next time passenger and driver apps launch and check bootstrap configuration.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Media updated successfully",
+  "data": {
+    "customer_splash_image": "https://storage.googleapis.com/gcc-bucket/media/metrofleet_spring2026_customer.png",
+    "driver_splash_image": "https://storage.googleapis.com/gcc-bucket/media/metrofleet_spring2026_driver.png"
+  }
+}
+```
+
+---
+
+## 4. Custom Dynamic Info Pages Engine (`/v1/merchant/infoPage`)
+
+### 4.1 Create Info Page
+
+`POST /v1/merchant/infoPage/add`
+
+Provisions a new custom standalone dynamic informational page accessible via mobile app deep links.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Trimmed, non-empty | Page display title. |
+| `slug` | `string` | **Required** | Trimmed, non-empty, unique within merchant | URL path slug (e.g. `luggage-policy`). |
+| `content` | `string` | **Required** | Trimmed, non-empty string or HTML | Full page content or rich text markup. |
+| `isPublished` | `boolean` | Optional | Default: `true` | Visibility flag for mobile applications. |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Luggage & Excess Baggage Guidelines",
+  "slug": "luggage-policy",
+  "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags. Oversized sporting gear requires an SUV booking.</p>",
+  "isPublished": true
+}
+```
+
+#### Business Logic
+- Validates required fields (`title`, `slug`, `content`). Returns `400 Bad Request` if missing.
+- Verifies that `slug` is unique within this `merchantId`. If duplicate, returns `400 Bad Request` (`"Info page with this slug already exists"`).
+- Inserts row into `MerchantInfoPage`.
+- Logs audit entry (`CREATE_INFO_PAGE`).
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Info page added successfully",
+  "data": {
+    "item": {
+      "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+      "merchantId": "mer_491823",
+      "title": "Luggage & Excess Baggage Guidelines",
+      "slug": "luggage-policy",
+      "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags. Oversized sporting gear requires an SUV booking.</p>",
+      "isPublished": true,
+      "createdAt": "2026-03-01T12:40:00.000Z",
+      "updatedAt": "2026-03-01T12:40:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 4.2 List All Info Pages
+
+`GET /v1/merchant/infoPage/all`
+
+Retrieves a paginated catalog of custom informational pages created under this merchant.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page index. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Records per page. |
+| `search` | `string` | Optional | None | Free text string | Matches `title` or `slug`. |
+| `isPublished` | `boolean` | Optional | None | `true`, `false` | Filter by publication status. |
+
+#### Business Logic
+- Scopes lookup strictly to `merchantId`.
+- Orders records by `createdAt: 'desc'`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Info pages fetched successfully",
+  "data": {
+    "rows": [
+      {
+        "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+        "merchantId": "mer_491823",
+        "title": "Luggage & Excess Baggage Guidelines",
+        "slug": "luggage-policy",
+        "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags.</p>",
+        "isPublished": true,
+        "createdAt": "2026-03-01T12:40:00.000Z",
+        "updatedAt": "2026-03-01T12:40:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 1,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 4.3 Get Info Page by ID
+
+`GET /v1/merchant/infoPage/get/:id`
+
+Retrieves the complete title, slug, publication status, and HTML markup of a single custom informational page.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | UUID string | Unique identifier of the info page. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Verifies record exists under caller's `merchantId`. Returns `400 Bad Request` with `"Info page not found"` if missing.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Info page fetched successfully",
+  "data": {
+    "item": {
+      "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+      "merchantId": "mer_491823",
+      "title": "Luggage & Excess Baggage Guidelines",
+      "slug": "luggage-policy",
+      "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags.</p>",
+      "isPublished": true,
+      "createdAt": "2026-03-01T12:40:00.000Z",
+      "updatedAt": "2026-03-01T12:40:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 4.4 Update Info Page
+
+`POST /v1/merchant/infoPage/update`
+
+Updates an existing info page's title, slug, content body, or published visibility status.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid UUID (or `infoPageId`) | Identifier of the info page to update. |
+| `title` | `string` | Optional | Non-empty string | Updated page title. |
+| `slug` | `string` | Optional | Non-empty, unique within merchant | Updated URL route slug. |
+| `content` | `string` | Optional | Non-empty HTML string | Updated body content. |
+| `isPublished` | `boolean` | Optional | `true` or `false` | Visibility state. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+  "title": "Luggage & Excess Baggage Guidelines (2026 Revision)",
+  "slug": "luggage-policy-2026",
+  "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags. Bicycles and oversized sporting gear require an SUV booking.</p>",
+  "isPublished": true
+}
+```
+
+#### Business Logic
+- Confirms page exists under `merchantId`.
+- If `slug` is modified, checks that no other page under this tenant already uses the new slug.
+- Updates database row and writes an audit log (`UPDATE_INFO_PAGE`) capturing old and new configurations.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Info page updated successfully",
+  "data": {
+    "item": {
+      "id": "c1d2e3f4-5566-7788-9900-aabbccddeeff",
+      "merchantId": "mer_491823",
+      "title": "Luggage & Excess Baggage Guidelines (2026 Revision)",
+      "slug": "luggage-policy-2026",
+      "content": "<h1>Luggage Policy</h1><p>Sedan vehicles comfortably accommodate up to 2 large suitcases (23kg each) and 2 carry-on bags. Bicycles and oversized sporting gear require an SUV booking.</p>",
+      "isPublished": true,
+      "createdAt": "2026-03-01T12:40:00.000Z",
+      "updatedAt": "2026-03-01T12:55:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 4.5 Delete Info Page
+
+`DELETE /v1/merchant/infoPage/delete/:id`
+
+Permanently deletes a custom informational webview page.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | UUID string | Identifier of the info page to delete. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no query parameters and no request body.
+
+#### Business Logic
+- Confirms page exists under `merchantId`. Returns `400 Bad Request` (`"Info page not found"`) if missing.
+- Deletes row from `MerchantInfoPage`.
+- Logs audit entry (`DELETE_INFO_PAGE`) with the deleted record in `oldValue`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Info page deleted successfully",
+  "data": {}
+}
+```

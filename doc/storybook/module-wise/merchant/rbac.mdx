@@ -1,0 +1,1663 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/RBAC" />
+
+# Merchant Role-Based Access Control (RBAC)
+
+The **Merchant RBAC Module** empowers merchant owners and administrators to configure granular, enterprise-grade access control for internal staff, dispatchers, fleet operators, and customer support personnel. It handles system permission catalogs, custom roles (permission groups), administrative staff account lifecycles, role-to-staff mappings, runtime permission resolution, and immutable security audit logs.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All endpoints under `/v1/merchant/rbac` are protected by the following middleware pipeline:
+- `authMiddleware`: Validates JWT session token and resolves `req.user`.
+- `requireActiveAccount()`: Enforces that the caller's merchant employee profile is active.
+- `resolveMerchantContext({ requireContext: true })`: Resolves `req.merchantId` to enforce strict multi-tenant data boundaries.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN'])`: Restricts access strictly to tenant owners and master administrators.
+
+---
+
+## 1. Permissions Catalog APIs
+
+### 1.1 List Permission Catalog
+
+`GET /v1/merchant/rbac/permissions`
+
+Retrieves the global operational capabilities and modules accessible to the merchant based on their active SaaS plan feature entitlements.
+
+#### Query Parameters
+
+This endpoint does not accept any query parameters.
+
+#### Supported Operations Matrix
+
+| Operation | Action Key | Description |
+|---|---|---|
+| Read | `read` | View records, tables, and detail screens. |
+| Create | `create` | Provision new entities (trips, rules, geofences). |
+| Update | `update` | Edit configurations, settings, or statuses. |
+| Delete | `delete` | Soft or hard delete operational resources. |
+| Approve | `approve` | Approve driver documents, payouts, or KYC. |
+| Reject | `reject` | Reject onboarding or compliance records with notes. |
+| Assign | `assign` | Allocate drivers and vehicles to bookings. |
+| Export | `export` | Stream CSV and financial transaction exports. |
+
+#### Business Logic
+- Queries the merchant's active plan and `featureAccesses` in Prisma.
+- Filters available modules against the tenant's entitlements (e.g., `DASHBOARD`, `ANALYTICS`, `USER_MANAGEMENT`, `DRIVER_MANAGEMENT`, `VEHICLE_MANAGEMENT`, `PRICING_RULES`, `MANAGE_TRIPS`, `SCHEDULED_BOOKING`, `PAYMENTS`, `BILLINGS`, `WALLET`, `PLAN_AND_USAGE`, `PROMO_CODES`, `REFERRAL`, `GEO_FENCE`, `NOTIFICATIONS`, `RBAC`, `DOCUMENT_MANAGEMENT`, `REPORTS`, `AUDIT_LOGS`, `SETTINGS`, `REVENUE_SETTING`, `CMS`, `CASH_COLLECTION`).
+- Returns allowed action keys per enabled module.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant permission catalog fetched successfully",
+  "data": {
+    "modules": [
+      "DASHBOARD",
+      "ANALYTICS",
+      "USER_MANAGEMENT",
+      "DRIVER_MANAGEMENT",
+      "VEHICLE_MANAGEMENT",
+      "PRICING_RULES",
+      "MANAGE_TRIPS",
+      "SCHEDULED_BOOKING",
+      "PAYMENTS",
+      "BILLINGS",
+      "WALLET",
+      "PLAN_AND_USAGE",
+      "PROMO_CODES",
+      "REFERRAL",
+      "GEO_FENCE",
+      "NOTIFICATIONS",
+      "RBAC",
+      "DOCUMENT_MANAGEMENT",
+      "REPORTS",
+      "AUDIT_LOGS",
+      "SETTINGS",
+      "REVENUE_SETTING",
+      "CMS",
+      "CASH_COLLECTION"
+    ],
+    "actions": [
+      "read",
+      "create",
+      "update",
+      "delete",
+      "approve",
+      "reject",
+      "assign",
+      "export"
+    ],
+    "isSeeded": true
+  }
+}
+```
+
+---
+
+### 1.2 Seed / Verify Permission Catalog
+
+`POST /v1/merchant/rbac/permissions/seed`
+
+Verifies and syncs the operational permission catalog for the calling merchant against active plan modules.
+
+#### Query / Path Parameters
+
+This endpoint requires no parameters.
+
+#### Request Body
+
+This endpoint accepts an empty request body `{}`.
+
+#### Business Logic
+- Synchronously re-computes active module permissions from the database.
+- Confirms module capability mappings and returns the total computed permission count.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant permission catalog verified successfully",
+  "data": {
+    "count": 192
+  }
+}
+```
+
+---
+
+## 2. Roles & Permission Groups APIs
+
+### 2.1 List Permission Groups (Roles)
+
+`GET /v1/merchant/rbac/roles`
+
+Fetches a paginated list of custom permission groups configured under this merchant tenant.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Page number for pagination. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Number of roles per page. |
+| `search` | `string` | Optional | `""` | Free text | Case-insensitive filter matching `groupName`. |
+
+#### Business Logic
+- Scopes lookup strictly to `merchantId`.
+- Includes an employee count aggregation (`_count.employees`) to track how many staff members are assigned to each role.
+- Orders roles ascending by `groupName`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Roles fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+        "groupName": "DISPATCHER",
+        "permissions": [
+          {
+            "name": "MANAGE_TRIPS",
+            "access": {
+              "read": true,
+              "create": true,
+              "update": true,
+              "delete": false,
+              "approve": false,
+              "reject": false,
+              "assign": true,
+              "export": false
+            }
+          },
+          {
+            "name": "DRIVER_MANAGEMENT",
+            "access": {
+              "read": true,
+              "create": false,
+              "update": true,
+              "delete": false,
+              "approve": false,
+              "reject": false,
+              "assign": true,
+              "export": false
+            }
+          }
+        ],
+        "assignedEmployees": 4
+      },
+      {
+        "id": "e4f5a6b7-8899-0011-2233-445566778899",
+        "groupName": "FINANCE_AUDITOR",
+        "permissions": [
+          {
+            "name": "PAYMENTS",
+            "access": {
+              "read": true,
+              "create": false,
+              "update": false,
+              "delete": false,
+              "approve": false,
+              "reject": false,
+              "assign": false,
+              "export": true
+            }
+          },
+          {
+            "name": "CASH_COLLECTION",
+            "access": {
+              "read": true,
+              "create": true,
+              "update": true,
+              "delete": false,
+              "approve": false,
+              "reject": false,
+              "assign": false,
+              "export": true
+            }
+          }
+        ],
+        "assignedEmployees": 2
+      }
+    ],
+    "pagination": {
+      "total": 2,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2.2 Create Role (Permission Group)
+
+`POST /v1/merchant/rbac/roles`
+
+Creates a new custom role with an explicit module permissions matrix.
+
+#### Multi-Variant Request Payloads (Rule 10 Mandate)
+
+---
+
+#### Variant A: `DISPATCHER` Operational Role
+
+Role intended for fleet dispatchers with ride dispatch, trip tracking, and driver allocation capabilities.
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `groupName` | `string` | **Required** | Trimmed, non-empty, auto-uppercased | Unique role name within merchant tenant. |
+| `permissions` | `array` | Optional | Array of module permission items | Granular permission settings per module. |
+| `permissions[].name` | `string` | **Required** | Must be a valid module key | Target system module identifier. |
+| `permissions[].access` | `object` | **Required** | Object with boolean operational flags | `read`, `create`, `update`, `delete`, `approve`, `reject`, `assign`, `export`. |
+
+##### Request Body Preview
+
+```json
+{
+  "groupName": "DISPATCHER",
+  "permissions": [
+    {
+      "name": "MANAGE_TRIPS",
+      "access": {
+        "read": true,
+        "create": true,
+        "update": true,
+        "delete": false,
+        "approve": false,
+        "reject": false,
+        "assign": true,
+        "export": false
+      }
+    },
+    {
+      "name": "DRIVER_MANAGEMENT",
+      "access": {
+        "read": true,
+        "create": false,
+        "update": true,
+        "delete": false,
+        "approve": false,
+        "reject": false,
+        "assign": true,
+        "export": false
+      }
+    },
+    {
+      "name": "GEO_FENCE",
+      "access": {
+        "read": true,
+        "create": false,
+        "update": false,
+        "delete": false,
+        "approve": false,
+        "reject": false,
+        "assign": false,
+        "export": false
+      }
+    }
+  ]
+}
+```
+
+##### Business Logic
+- Normalizes `groupName` to uppercase.
+- Verifies that `groupName` is unique within this `merchantId`. If duplicate, returns `409 Conflict`.
+- Generates a UUID `permissionGroupId` and stores config JSON in `MerchantPermissionGroup`.
+- Records an audit log entry (`CREATE_ROLE`) with the newly created role configuration.
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Role created successfully",
+  "data": {
+    "item": {
+      "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+      "groupName": "DISPATCHER",
+      "permissions": [
+        {
+          "name": "MANAGE_TRIPS",
+          "access": {
+            "read": true,
+            "create": true,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        },
+        {
+          "name": "DRIVER_MANAGEMENT",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        },
+        {
+          "name": "GEO_FENCE",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": false,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": false,
+            "export": false
+          }
+        }
+      ],
+      "assignedEmployees": 0
+    }
+  }
+}
+```
+
+---
+
+#### Variant B: `FINANCE_AUDITOR` Read & Export Role
+
+Role tailored for accounting and finance auditing personnel who require read access and reporting capabilities across financial modules.
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `groupName` | `string` | **Required** | Trimmed, non-empty, auto-uppercased | Name of financial audit role. |
+| `permissions` | `array` | Optional | Array of module permission items | Granular permission settings. |
+| `permissions[].name` | `string` | **Required** | Module key string | Target financial module name. |
+| `permissions[].access` | `object` | **Required** | Boolean action flags | Read and export enabled, write operations false. |
+
+##### Request Body Preview
+
+```json
+{
+  "groupName": "FINANCE_AUDITOR",
+  "permissions": [
+    {
+      "name": "PAYMENTS",
+      "access": {
+        "read": true,
+        "create": false,
+        "update": false,
+        "delete": false,
+        "approve": false,
+        "reject": false,
+        "assign": false,
+        "export": true
+      }
+    },
+    {
+      "name": "BILLINGS",
+      "access": {
+        "read": true,
+        "create": false,
+        "update": false,
+        "delete": false,
+        "approve": false,
+        "reject": false,
+        "assign": false,
+        "export": true
+      }
+    },
+    {
+      "name": "CASH_COLLECTION",
+      "access": {
+        "read": true,
+        "create": false,
+        "update": false,
+        "delete": false,
+        "approve": false,
+        "reject": false,
+        "assign": false,
+        "export": true
+      }
+    },
+    {
+      "name": "REPORTS",
+      "access": {
+        "read": true,
+        "create": false,
+        "update": false,
+        "delete": false,
+        "approve": false,
+        "reject": false,
+        "assign": false,
+        "export": true
+      }
+    }
+  ]
+}
+```
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Role created successfully",
+  "data": {
+    "item": {
+      "id": "e4f5a6b7-8899-0011-2233-445566778899",
+      "groupName": "FINANCE_AUDITOR",
+      "permissions": [
+        {
+          "name": "PAYMENTS",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": false,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": false,
+            "export": true
+          }
+        },
+        {
+          "name": "BILLINGS",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": false,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": false,
+            "export": true
+          }
+        },
+        {
+          "name": "CASH_COLLECTION",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": false,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": false,
+            "export": true
+          }
+        },
+        {
+          "name": "REPORTS",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": false,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": false,
+            "export": true
+          }
+        }
+      ],
+      "assignedEmployees": 0
+    }
+  }
+}
+```
+
+---
+
+### 2.3 Get Role by ID
+
+`GET /v1/merchant/rbac/roles/:id`
+
+Retrieves the comprehensive permission matrix and assigned employee count for a specific custom role.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid UUID | Unique identifier of the target permission group (`permissionGroupId`). |
+
+#### Business Logic
+- Verifies that the role exists and belongs to `merchantId`. Returns `404 Not Found` if missing.
+- Computes assigned employees count from relation `_count.employees`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Role fetched successfully",
+  "data": {
+    "item": {
+      "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+      "groupName": "DISPATCHER",
+      "permissions": [
+        {
+          "name": "MANAGE_TRIPS",
+          "access": {
+            "read": true,
+            "create": true,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        },
+        {
+          "name": "DRIVER_MANAGEMENT",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        }
+      ],
+      "assignedEmployees": 4
+    }
+  }
+}
+```
+
+---
+
+### 2.4 Update Role (Permission Group)
+
+`PATCH /v1/merchant/rbac/roles/:id`
+
+Updates the group name or granular permissions configuration of an existing role.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid UUID | Unique identifier of the target role. |
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `groupName` | `string` | **Required** | Trimmed, non-empty, auto-uppercased | New role name. Must be unique within tenant. |
+| `permissions` | `array` | Optional | Array of permission objects | Updated operational capabilities matrix. |
+
+#### Request Body Preview
+
+```json
+{
+  "groupName": "SENIOR_DISPATCHER",
+  "permissions": [
+    {
+      "name": "MANAGE_TRIPS",
+      "access": {
+        "read": true,
+        "create": true,
+        "update": true,
+        "delete": true,
+        "approve": false,
+        "reject": false,
+        "assign": true,
+        "export": true
+      }
+    },
+    {
+      "name": "DRIVER_MANAGEMENT",
+      "access": {
+        "read": true,
+        "create": true,
+        "update": true,
+        "delete": false,
+        "approve": true,
+        "reject": true,
+        "assign": true,
+        "export": true
+      }
+    }
+  ]
+}
+```
+
+#### Business Logic
+- Verifies that the role exists and belongs to `merchantId`.
+- If `groupName` is changed, verifies that another role with the same name does not exist under the same merchant.
+- Updates config and records an audit log entry (`UPDATE_ROLE`) containing `oldValue` and `newValue` snapshots.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Role updated successfully",
+  "data": {
+    "item": {
+      "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+      "groupName": "SENIOR_DISPATCHER",
+      "permissions": [
+        {
+          "name": "MANAGE_TRIPS",
+          "access": {
+            "read": true,
+            "create": true,
+            "update": true,
+            "delete": true,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": true
+          }
+        },
+        {
+          "name": "DRIVER_MANAGEMENT",
+          "access": {
+            "read": true,
+            "create": true,
+            "update": true,
+            "delete": false,
+            "approve": true,
+            "reject": true,
+            "assign": true,
+            "export": true
+          }
+        }
+      ],
+      "assignedEmployees": 4
+    }
+  }
+}
+```
+
+---
+
+### 2.5 Delete Role (Permission Group)
+
+`DELETE /v1/merchant/rbac/roles/:id`
+
+Permanently deletes an unassigned custom permission group.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid UUID | Unique identifier of the role to delete. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no query parameters and no request body.
+
+#### Business Logic
+- Verifies existence and tenant isolation of the role.
+- Checks if `assignedEmployees > 0`. If any employee is currently assigned to this role, the request is rejected with `400 Bad Request` (`"Role cannot be deleted as it is assigned to one or more employees"`).
+- Deletes the role record from `MerchantPermissionGroup`.
+- Writes an audit log entry (`DELETE_ROLE`) with the deleted role's last configuration in `oldValue`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Role deleted successfully",
+  "data": null
+}
+```
+
+---
+
+## 3. Staff User Management APIs
+
+### 3.1 Create Staff User
+
+`POST /v1/merchant/rbac/users`
+
+Provisions a new administrative or operational staff employee account under this merchant tenant.
+
+#### Multi-Variant Request Payloads (Rule 10 Mandate)
+
+---
+
+#### Variant A: `MERCHANT_ADMIN` High-Level Administrative Account
+
+Administrative employee who oversees operational workflows and manages dashboard configurations.
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `fullName` | `string` | **Required** | Trimmed, non-empty | Employee's full legal name. |
+| `phoneNo` | `string` | **Required** | Exactly 10 digits, Indian mobile | Primary login contact identifier. |
+| `email` | `string` | Optional | Valid email format or empty string | Email address for notifications and credentials. |
+| `countryCode` | `string` | Optional | Default `"+91"` | International dial code. |
+| `password` | `string` | Optional | Min 6 characters | Custom password. If omitted and email is given, a random password is generated. |
+| `role` | `string` | **Required** | Allowed: `MERCHANT_ADMIN`, `MERCHANT_STAFF` | Role tier classification. |
+| `designation` | `string` | **Required** | Trimmed, non-empty | Operational job title (e.g., "Operations Head"). |
+| `gender` | `string` | **Required** | Allowed: `MALE`, `FEMALE`, `OTHER` | Gender identity. |
+| `dateOfBirth` | `string` | **Required** | ISO 8601 date string (e.g. `1988-06-15`) | Date of birth. |
+| `status` | `string` | Optional | Allowed: `ACTIVE`, `INACTIVE` (Default: `ACTIVE`) | Initial account status. |
+| `permissionGroupIds` | `array` | Optional | Array of UUIDs (Default: `[]`) | Custom role identifiers to associate with the user. |
+
+##### Request Body Preview
+
+```json
+{
+  "fullName": "Vikram Malhotra",
+  "phoneNo": "9811002233",
+  "email": "vikram.m@metrofleet.com",
+  "countryCode": "+91",
+  "role": "MERCHANT_ADMIN",
+  "designation": "Operations Head",
+  "gender": "MALE",
+  "dateOfBirth": "1988-06-15",
+  "status": "ACTIVE",
+  "permissionGroupIds": []
+}
+```
+
+##### Business Logic
+- Validates 10-digit mobile number format. Returns `400 Bad Request` if malformed.
+- Validates that `phoneNo` and `email` are unique across all active users in the system. Returns `409 Conflict` if duplicate.
+- If password is not provided but email exists, generates a secure random password using `generateRandomPassword()`.
+- Hashes password using `bcrypt` (10 rounds) and sets provider to `EMAIL`.
+- In a Prisma interactive transaction:
+  1. Creates a `User` record with auto-generated `displayId` (e.g., `MER-XXXXXXNNN`).
+  2. Creates a `MerchantEmployeeProfile` record linked to the user with `verified: true` and `onboardingStatus: true`.
+  3. Inserts `MerchantEmployeePermission` join rows for provided `permissionGroupIds`.
+- Automatically dispatches a welcome email (`sendStaffWelcomeEmail`) containing login credentials and assigned roles asynchronously.
+- Writes an audit log entry (`CREATE_EMPLOYEE`).
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Staff user created successfully",
+  "data": {
+    "item": {
+      "uid": "usr_adm_991823aabbcc",
+      "displayId": "MER-881923456",
+      "fullName": "Vikram Malhotra",
+      "email": "vikram.m@metrofleet.com",
+      "phoneNo": "9811002233",
+      "userRole": "MERCHANT_ADMIN",
+      "accountStatus": "ACTIVE",
+      "designation": "Operations Head",
+      "gender": "MALE",
+      "dateOfBirth": "1988-06-15T00:00:00.000Z",
+      "groups": [],
+      "permissions": []
+    }
+  }
+}
+```
+
+---
+
+#### Variant B: `MERCHANT_STAFF` Scoped Account with Custom Permission Groups
+
+Operational staff member bound to specific custom roles (such as Dispatcher or Cash Collector).
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `fullName` | `string` | **Required** | Trimmed, non-empty | Employee full name. |
+| `phoneNo` | `string` | **Required** | Exactly 10 digits | Mobile number. |
+| `email` | `string` | Optional | Valid email format | Work email. |
+| `countryCode` | `string` | Optional | Default `"+91"` | Dial code. |
+| `role` | `string` | **Required** | Must be `MERCHANT_STAFF` | Scoped staff tier. |
+| `designation` | `string` | **Required** | Trimmed, non-empty | Job title (e.g., "Lead Dispatcher"). |
+| `gender` | `string` | **Required** | `MALE`, `FEMALE`, `OTHER` | Gender. |
+| `dateOfBirth` | `string` | **Required** | ISO 8601 date | Date of birth. |
+| `status` | `string` | Optional | `ACTIVE` | Account status. |
+| `permissionGroupIds` | `array` | **Required** | Array of valid role UUIDs | Target custom permission groups. |
+
+##### Request Body Preview
+
+```json
+{
+  "fullName": "Pooja Sharma",
+  "phoneNo": "9822334455",
+  "email": "pooja.s@metrofleet.com",
+  "countryCode": "+91",
+  "role": "MERCHANT_STAFF",
+  "designation": "Lead Dispatcher",
+  "gender": "FEMALE",
+  "dateOfBirth": "1994-09-22",
+  "status": "ACTIVE",
+  "permissionGroupIds": [
+    "c7a8b9d0-1122-3344-5566-778899aabbcc"
+  ]
+}
+```
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Staff user created successfully",
+  "data": {
+    "item": {
+      "uid": "usr_staff_771821ddeeff",
+      "displayId": "MER-881923789",
+      "fullName": "Pooja Sharma",
+      "email": "pooja.s@metrofleet.com",
+      "phoneNo": "9822334455",
+      "userRole": "MERCHANT_STAFF",
+      "accountStatus": "ACTIVE",
+      "designation": "Lead Dispatcher",
+      "gender": "FEMALE",
+      "dateOfBirth": "1994-09-22T00:00:00.000Z",
+      "groups": [
+        {
+          "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+          "groupName": "DISPATCHER"
+        }
+      ],
+      "permissions": [
+        {
+          "name": "MANAGE_TRIPS",
+          "access": {
+            "read": true,
+            "create": true,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        },
+        {
+          "name": "DRIVER_MANAGEMENT",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+---
+
+### 3.2 List Staff Users
+
+`GET /v1/merchant/rbac/users`
+
+Retrieves a paginated list of all administrative and operational staff accounts under this merchant tenant.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page index. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Number of staff items per page. |
+| `search` | `string` | Optional | `""` | Free text | Matches `displayId`, `fullName`, `email`, `phoneNo`, or `designation`. |
+
+#### Business Logic
+- Scopes search strictly to the caller's `merchantId`.
+- Restricts records to roles in `['MERCHANT_ADMIN', 'MERCHANT_STAFF']` and `isDeleted: false`.
+- Eagerly loads employee profile and assigned permission groups with merged permissions.
+- Orders records by `createdAt: 'desc'`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Staff list fetched successfully",
+  "data": {
+    "items": [
+      {
+        "uid": "usr_adm_991823aabbcc",
+        "displayId": "MER-881923456",
+        "fullName": "Vikram Malhotra",
+        "email": "vikram.m@metrofleet.com",
+        "phoneNo": "9811002233",
+        "userRole": "MERCHANT_ADMIN",
+        "accountStatus": "ACTIVE",
+        "designation": "Operations Head",
+        "gender": "MALE",
+        "dateOfBirth": "1988-06-15T00:00:00.000Z",
+        "groups": [],
+        "permissions": []
+      },
+      {
+        "uid": "usr_staff_771821ddeeff",
+        "displayId": "MER-881923789",
+        "fullName": "Pooja Sharma",
+        "email": "pooja.s@metrofleet.com",
+        "phoneNo": "9822334455",
+        "userRole": "MERCHANT_STAFF",
+        "accountStatus": "ACTIVE",
+        "designation": "Lead Dispatcher",
+        "gender": "FEMALE",
+        "dateOfBirth": "1994-09-22T00:00:00.000Z",
+        "groups": [
+          {
+            "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+            "groupName": "DISPATCHER"
+          }
+        ],
+        "permissions": [
+          {
+            "name": "MANAGE_TRIPS",
+            "access": {
+              "read": true,
+              "create": true,
+              "update": true,
+              "delete": false,
+              "approve": false,
+              "reject": false,
+              "assign": true,
+              "export": false
+            }
+          }
+        ]
+      }
+    ],
+    "pagination": {
+      "total": 2,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 3.3 Get Staff User by ID
+
+`GET /v1/merchant/rbac/users/:id`
+
+Retrieves complete profile details, account status, and assigned permission groups for a specific employee.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | User UID string | Unique identifier of the staff user (`user.uid`). |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Checks that user exists, belongs to `merchantId`, has an employee role (`MERCHANT_ADMIN` or `MERCHANT_STAFF`), and `isDeleted: false`.
+- Merges all permission groups assigned to the user profile.
+- Returns `404 Not Found` if user does not exist or belongs to another merchant.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Staff fetched successfully",
+  "data": {
+    "item": {
+      "uid": "usr_staff_771821ddeeff",
+      "displayId": "MER-881923789",
+      "fullName": "Pooja Sharma",
+      "email": "pooja.s@metrofleet.com",
+      "phoneNo": "9822334455",
+      "userRole": "MERCHANT_STAFF",
+      "accountStatus": "ACTIVE",
+      "designation": "Lead Dispatcher",
+      "gender": "FEMALE",
+      "dateOfBirth": "1994-09-22T00:00:00.000Z",
+      "groups": [
+        {
+          "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+          "groupName": "DISPATCHER"
+        }
+      ],
+      "permissions": [
+        {
+          "name": "MANAGE_TRIPS",
+          "access": {
+            "read": true,
+            "create": true,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        },
+        {
+          "name": "DRIVER_MANAGEMENT",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+---
+
+### 3.4 Update Staff User
+
+`PATCH /v1/merchant/rbac/users/:id`
+
+Modifies profile fields, contact information, role tier, designation, or assigned permission groups of an existing staff member.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | User UID | Target staff user UID. |
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `fullName` | `string` | Optional | Trimmed, non-empty | Updated full legal name. |
+| `phoneNo` | `string` | Optional | Exactly 10 digits | Updated contact number. Uniqueness verified. |
+| `email` | `string` | Optional | Valid email format | Updated work email. Uniqueness verified. |
+| `countryCode` | `string` | Optional | Valid prefix | Country dial code. |
+| `password` | `string` | Optional | Min 6 characters | Reset password. Will be re-hashed. |
+| `role` | `string` | Optional | `MERCHANT_ADMIN`, `MERCHANT_STAFF` | Updated role classification. |
+| `designation` | `string` | Optional | Non-empty string | Updated job title. |
+| `gender` | `string` | Optional | `MALE`, `FEMALE`, `OTHER` | Gender. |
+| `dateOfBirth` | `string` | Optional | ISO 8601 date | Date of birth. |
+| `status` | `string` | Optional | `ACTIVE`, `INACTIVE` | Account status. |
+| `permissionGroupIds` | `array` | Optional | Array of role UUIDs | Replaces assigned permission groups. |
+
+#### Request Body Preview
+
+```json
+{
+  "fullName": "Pooja S. Verma",
+  "designation": "Head of Dispatch & Fleet Operations",
+  "permissionGroupIds": [
+    "c7a8b9d0-1122-3344-5566-778899aabbcc",
+    "e4f5a6b7-8899-0011-2233-445566778899"
+  ]
+}
+```
+
+#### Business Logic
+- Validates contact uniqueness if `email` or `phoneNo` are modified.
+- If `permissionGroupIds` are provided, validates that all role IDs belong to `merchantId`.
+- Updates `User` and `MerchantEmployeeProfile` inside a database transaction.
+- Writes an audit log entry (`UPDATE_EMPLOYEE`) recording `oldValue` and `newValue` snapshots.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Staff member updated successfully",
+  "data": {
+    "item": {
+      "uid": "usr_staff_771821ddeeff",
+      "displayId": "MER-881923789",
+      "fullName": "Pooja S. Verma",
+      "email": "pooja.s@metrofleet.com",
+      "phoneNo": "9822334455",
+      "userRole": "MERCHANT_STAFF",
+      "accountStatus": "ACTIVE",
+      "designation": "Head of Dispatch & Fleet Operations",
+      "gender": "FEMALE",
+      "dateOfBirth": "1994-09-22T00:00:00.000Z",
+      "groups": [
+        {
+          "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+          "groupName": "DISPATCHER"
+        },
+        {
+          "id": "e4f5a6b7-8899-0011-2233-445566778899",
+          "groupName": "FINANCE_AUDITOR"
+        }
+      ],
+      "permissions": [
+        {
+          "name": "MANAGE_TRIPS",
+          "access": {
+            "read": true,
+            "create": true,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        },
+        {
+          "name": "PAYMENTS",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": false,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": false,
+            "export": true
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+---
+
+### 3.5 Activate Staff User
+
+`PATCH /v1/merchant/rbac/users/:id/activate`
+
+Re-activates a previously deactivated or suspended staff member account.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | User UID | Target staff user UID. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no parameters and an empty request body `{}`.
+
+#### Business Logic
+- Verifies user exists under `merchantId`. Returns `404 Not Found` if missing.
+- If already `ACTIVE`, returns early with `"Account is already active"`.
+- Updates `merchantEmployeeProfile.status` to `ACTIVE`.
+- Writes an audit log entry (`ACTIVATE_EMPLOYEE`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Staff member activated successfully",
+  "data": null
+}
+```
+
+---
+
+### 3.6 Deactivate Staff User
+
+`PATCH /v1/merchant/rbac/users/:id/deactivate`
+
+Suspends a staff account immediately and terminates all active user sessions.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | User UID | Target staff user UID. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no parameters and an empty request body `{}`.
+
+#### Business Logic
+- Verifies user exists under `merchantId`. Returns `404 Not Found` if missing.
+- If already `INACTIVE`, returns early with `"Account is already inactive"`.
+- In a Prisma interactive transaction:
+  1. Sets `merchantEmployeeProfile.status` to `INACTIVE`.
+  2. Deletes all active sessions from `UserSession` table (`where: { userId: id }`), immediately terminating logged-in JWT sessions.
+- Writes an audit log entry (`DEACTIVATE_EMPLOYEE`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Staff member deactivated successfully",
+  "data": null
+}
+```
+
+---
+
+### 3.7 Get User Access Groups
+
+`GET /v1/merchant/rbac/users/:id/access-groups`
+
+Fetches only the assigned permission group metadata for a specific staff member.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | User UID | Target staff user UID. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Confirms user belongs to `merchantId`. Returns `404 Not Found` if invalid.
+- Extracts and returns the list of assigned roles with `id` and `groupName`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "User access groups fetched successfully",
+  "data": {
+    "groups": [
+      {
+        "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+        "groupName": "DISPATCHER"
+      },
+      {
+        "id": "e4f5a6b7-8899-0011-2233-445566778899",
+        "groupName": "FINANCE_AUDITOR"
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 3.8 Replace User Access Groups
+
+`PUT /v1/merchant/rbac/users/:id/access-groups`
+
+Atomically replaces the full set of custom permission groups assigned to an employee.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | User UID | Target staff user UID. |
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `permissionGroupIds` | `array` | **Required** | Array of valid role UUIDs (min 1 character each) | Complete list of permission group IDs to assign. Pass `[]` to clear all roles. |
+
+#### Request Body Preview
+
+```json
+{
+  "permissionGroupIds": [
+    "c7a8b9d0-1122-3344-5566-778899aabbcc"
+  ]
+}
+```
+
+#### Business Logic
+- Validates that all IDs in `permissionGroupIds` exist and belong to `merchantId`. If any ID is invalid, returns `400 Bad Request` (`"One or more role ids are invalid"`).
+- In a Prisma interactive transaction:
+  1. Deletes all existing mappings in `MerchantEmployeePermission` for `employeeId: id`.
+  2. Inserts new rows for the provided IDs.
+- Writes an audit log entry (`REPLACE_EMPLOYEE_ROLES`) recording old role IDs and new role IDs.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "User access groups replaced successfully",
+  "data": null
+}
+```
+
+---
+
+### 3.9 Get User Effective Permissions
+
+`GET /v1/merchant/rbac/users/:id/effective-permissions`
+
+Computes the merged runtime permissions matrix for a staff member alongside the tenant's complete module capability matrix.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | User UID | Target staff user UID. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Evaluates the employee's active assigned permission groups and aggregates operational booleans (`OR` union: if any role grants `update: true`, the effective flag is `true`).
+- Fetches the active tenant plan modules catalog to present both granted permissions and available module definitions.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "User effective permissions fetched successfully",
+  "data": {
+    "item": {
+      "uid": "usr_staff_771821ddeeff",
+      "displayId": "MER-881923789",
+      "fullName": "Pooja S. Verma",
+      "email": "pooja.s@metrofleet.com",
+      "phoneNo": "9822334455",
+      "userRole": "MERCHANT_STAFF",
+      "accountStatus": "ACTIVE",
+      "designation": "Head of Dispatch & Fleet Operations",
+      "gender": "FEMALE",
+      "dateOfBirth": "1994-09-22T00:00:00.000Z",
+      "groups": [
+        {
+          "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+          "groupName": "DISPATCHER"
+        }
+      ],
+      "permissions": [
+        {
+          "name": "MANAGE_TRIPS",
+          "access": {
+            "read": true,
+            "create": true,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        },
+        {
+          "name": "DRIVER_MANAGEMENT",
+          "access": {
+            "read": true,
+            "create": false,
+            "update": true,
+            "delete": false,
+            "approve": false,
+            "reject": false,
+            "assign": true,
+            "export": false
+          }
+        }
+      ]
+    },
+    "permissionMatrix": {
+      "modules": [
+        "DASHBOARD",
+        "MANAGE_TRIPS",
+        "DRIVER_MANAGEMENT",
+        "PAYMENTS",
+        "CASH_COLLECTION"
+      ],
+      "actions": [
+        "read",
+        "create",
+        "update",
+        "delete",
+        "approve",
+        "reject",
+        "assign",
+        "export"
+      ],
+      "isSeeded": true
+    }
+  }
+}
+```
+
+---
+
+## 4. RBAC Security Audit Log APIs
+
+### 4.1 List RBAC Audit Logs
+
+`GET /v1/merchant/rbac/audit-logs`
+
+Fetches a paginated, searchable history of administrative RBAC actions, staff modifications, and role updates.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Logs per page. |
+| `search` | `string` | Optional | `""` | Free text | Matches `id`, `action`, `entityId`, or actor's `fullName`, `email`, `phoneNo`. |
+| `action` | `string` | Optional | None | E.g. `CREATE_ROLE`, `UPDATE_ROLE`, `DELETE_ROLE`, `CREATE_EMPLOYEE`, `UPDATE_EMPLOYEE`, `ACTIVATE_EMPLOYEE`, `DEACTIVATE_EMPLOYEE`, `REPLACE_EMPLOYEE_ROLES` | Filter by specific action type. |
+| `entityId` | `string` | Optional | None | Target resource UUID | Filter logs for a specific role or user entity. |
+| `performedBy` | `string` | Optional | None | User UID | Filter logs triggered by a specific actor. |
+| `fromDate` | `string` | Optional | None | ISO 8601 Date (`YYYY-MM-DD`) | Lower bound timestamp filter. |
+| `toDate` | `string` | Optional | None | ISO 8601 Date (`YYYY-MM-DD`) | Upper bound timestamp filter. |
+
+#### Business Logic
+- Scopes audit logs strictly to `merchantId`.
+- Automatically excludes logs performed by platform SuperAdmins so the merchant only sees tenant-level staff activity.
+- Resolves actor metadata (`fullName`, `email`, `displayId`, `userRole`) for each record.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant audit logs fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "aud_881923aabbcc",
+        "merchantId": "mer_org_77182233",
+        "actor": {
+          "uid": "usr_owner_112233",
+          "displayId": "MER-100001",
+          "fullName": "Amit Singhal",
+          "email": "owner@metrofleet.com",
+          "phoneNo": "9811998877",
+          "userRole": "MERCHANT_OWNER",
+          "isSuperAdmin": false
+        },
+        "action": "CREATE_ROLE",
+        "entityId": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+        "oldValue": null,
+        "newValue": {
+          "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+          "groupName": "DISPATCHER",
+          "permissions": [
+            {
+              "name": "MANAGE_TRIPS",
+              "access": {
+                "read": true,
+                "create": true,
+                "update": true,
+                "delete": false,
+                "assign": true
+              }
+            }
+          ],
+          "assignedEmployees": 0
+        },
+        "performedBy": "usr_owner_112233",
+        "createdAt": "2026-03-01T10:15:00.000Z"
+      }
+    ],
+    "pagination": {
+      "totalRows": 1,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 4.2 Export RBAC Audit Logs
+
+`GET /v1/merchant/rbac/audit-logs/export`
+
+Exports up to 10,000 security audit log records with actor mappings for external compliance and auditing.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Format | Description |
+|---|---|---|---|---|---|
+| `search` | `string` | Optional | `""` | Free text | Filters records matching actor name or email. |
+
+#### Business Logic
+- Scopes query to `merchantId`.
+- Fetches the latest 10,000 logs ordered descending by `createdAt`.
+- Populates full actor details for all performed actions.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant audit logs exported successfully",
+  "data": [
+    {
+      "id": "aud_881923aabbcc",
+      "merchantId": "mer_org_77182233",
+      "actor": {
+        "uid": "usr_owner_112233",
+        "displayId": "MER-100001",
+        "fullName": "Amit Singhal",
+        "email": "owner@metrofleet.com",
+        "phoneNo": "9811998877",
+        "userRole": "MERCHANT_OWNER",
+        "isSuperAdmin": false
+      },
+      "action": "CREATE_ROLE",
+      "entityId": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+      "oldValue": null,
+      "newValue": {
+        "id": "c7a8b9d0-1122-3344-5566-778899aabbcc",
+        "groupName": "DISPATCHER"
+      },
+      "createdAt": "2026-03-01T10:15:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### 4.3 Get RBAC Audit Log by ID
+
+`GET /v1/merchant/rbac/audit-logs/:id`
+
+Fetches complete details and entity state diffs (`oldValue` vs `newValue`) for a single audit log entry.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Log ID string | Unique identifier of the audit log record. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Looks up the record matching `id` and caller's `merchantId`.
+- Returns `404 Not Found` if missing.
+- Resolves the actor's user profile for attribution.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Audit log details fetched successfully",
+  "data": {
+    "item": {
+      "id": "aud_881923aabbcc",
+      "merchantId": "mer_org_77182233",
+      "actor": {
+        "uid": "usr_owner_112233",
+        "displayId": "MER-100001",
+        "fullName": "Amit Singhal",
+        "email": "owner@metrofleet.com",
+        "phoneNo": "9811998877",
+        "userRole": "MERCHANT_OWNER",
+        "isSuperAdmin": false
+      },
+      "action": "UPDATE_EMPLOYEE",
+      "entityId": "usr_staff_771821ddeeff",
+      "oldValue": {
+        "designation": "Dispatcher",
+        "status": "ACTIVE"
+      },
+      "newValue": {
+        "designation": "Head of Dispatch & Fleet Operations",
+        "status": "ACTIVE"
+      },
+      "performedBy": "usr_owner_112233",
+      "createdAt": "2026-03-01T11:45:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 4.4 Clear RBAC Audit Logs
+
+`DELETE /v1/merchant/rbac/audit-logs`
+
+Permanently purges the calling tenant's audit log history and records a self-referencing clearance audit entry.
+
+#### Query Parameters / Request Body
+
+This endpoint takes no query parameters and no request body.
+
+#### Business Logic
+- Deletes all records in `MerchantAuditLog` where `merchantId` matches caller.
+- Immediately creates a fresh audit log entry (`CLEAR_AUDIT_LOGS`) by the caller so that the clearance itself is logged.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "All audit logs cleared successfully",
+  "data": null
+}
+```

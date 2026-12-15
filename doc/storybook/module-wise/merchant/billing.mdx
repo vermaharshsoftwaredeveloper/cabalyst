@@ -1,0 +1,409 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Billing" />
+
+# Merchant Billing & Accounts Management
+
+The **Billing & Accounts Module** provides multi-tenant financial reporting, tax invoicing, PDF invoice generation, and driver payout settlements. The billing engine dynamically shifts its metrics, cards, and invoice structures depending on whether the merchant operates on a **COMMISSION** or **SUBSCRIPTION** revenue model.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/billing` are secured by enterprise middleware layers:
+- `authMiddleware`: Validates JWT token from bearer authorization header.
+- `requireActiveAccount()`: Validates that the merchant account is not suspended or deactivated.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts access to authorized administrative roles.
+- `resolveMerchantContext({ requireContext: true })`: Resolves `req.merchantId` and enforces tenant isolation.
+- `requireMerchantWebAccess()`: Enforces that the merchant's subscription tier includes Web Portal access.
+- `requireMerchantOperation('REPORTS', 'read')`: Verifies granular RBAC read capability on financial reports.
+
+---
+
+## 1. Get Billing Overview
+
+`GET /v1/merchant/billing/overview`
+
+Retrieves financial KPI summary cards and a 7-day weekly revenue trend chart. The returned metrics automatically adapt according to the tenant's configured `revenueModel`.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `fromDate` | `string` | Optional | Monday of current week | `YYYY-MM-DD` | Start date filter for revenue aggregation. |
+| `toDate` | `string` | Optional | Current date/time | `YYYY-MM-DD` | End date filter for revenue aggregation. |
+
+### Business Logic & Revenue Model Variants
+
+1. **Date Windowing**: Filters paid invoices issued between `fromDate` (00:00:00) and `toDate` (23:59:59.999). If omitted, trends default to the current week starting from Monday.
+2. **Growth Calculation**: Calculates month-over-month growth percentage using formula: `round(((current - previous) / previous) * 100)`.
+3. **Multi-Variant Breakdown (Rule 10 Mandate)**:
+   - **Variant A (`COMMISSION` Model)**:
+     - `totalRevenue`: Sum of paid commission invoices.
+     - `commissionEarned`: Commission split retained by the merchant from ride fares.
+     - `platformFees`: Collected platform service fees (derived from completed booking taxes).
+   - **Variant B (`SUBSCRIPTION` Model)**:
+     - `totalRevenue`: Sum of paid subscription pass purchases.
+     - `subscriptionRevenue`: Direct revenue generated from driver subscription passes.
+     - `activePasses`: Total count of drivers currently online with an active unexpired pass (`endDate >= today`).
+     - `expiredPasses`: Total count of drivers whose passes have lapsed or expired (`endDate < today` or `status = EXPIRED`).
+4. **Weekly Trend Curve**: Aggregates daily earnings into a 7-day indexed array corresponding to `["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]`.
+
+#### Variant A: Response Preview (`COMMISSION` Model)
+
+```json
+{
+  "status": true,
+  "message": "Billing overview metrics fetched successfully",
+  "data": {
+    "revenueModel": "COMMISSION",
+    "cards": [
+      {
+        "key": "totalRevenue",
+        "title": "Total Revenue",
+        "value": "₹45.2K",
+        "changeText": "+18% vs last month",
+        "type": "CURRENCY"
+      },
+      {
+        "key": "commissionEarned",
+        "title": "Commission Earned",
+        "value": "₹9.0K",
+        "changeText": "+12% vs last month",
+        "type": "CURRENCY"
+      },
+      {
+        "key": "platformFees",
+        "title": "Platform Fees",
+        "value": "₹3.5K",
+        "changeText": "+5% vs last month",
+        "type": "CURRENCY"
+      }
+    ],
+    "revenueTrend": {
+      "labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      "data": [1200, 1500, 1300, 1800, 2200, 2500, 2100]
+    }
+  }
+}
+```
+
+#### Variant B: Response Preview (`SUBSCRIPTION` Model)
+
+```json
+{
+  "status": true,
+  "message": "Billing overview metrics fetched successfully",
+  "data": {
+    "revenueModel": "SUBSCRIPTION",
+    "cards": [
+      {
+        "key": "totalRevenue",
+        "title": "Total Revenue",
+        "value": "₹45.2K",
+        "changeText": "+15% vs last month",
+        "type": "CURRENCY"
+      },
+      {
+        "key": "subscriptionRevenue",
+        "title": "Subscription Sales",
+        "value": "₹45.2K",
+        "changeText": "+15% vs last month",
+        "type": "CURRENCY"
+      },
+      {
+        "key": "activePasses",
+        "title": "Active Driver Passes",
+        "value": "342",
+        "changeText": "Drivers online right now",
+        "type": "COUNT"
+      },
+      {
+        "key": "expiredPasses",
+        "title": "Expired Driver Passes",
+        "value": "24",
+        "changeText": "Needs renewal / offline",
+        "type": "COUNT"
+      }
+    ],
+    "revenueTrend": {
+      "labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      "data": [3500, 4200, 3900, 5100, 6800, 7500, 6200]
+    }
+  }
+}
+```
+
+---
+
+## 2. Get Invoices List
+
+`GET /v1/merchant/billing/invoices`
+
+Retrieves a paginated list of tax invoices issued to drivers under this merchant tenant.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Number of items per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive search matching `invoiceId`, `invoiceNumber`, `driverId`, or driver first/last name and user phone/email. |
+| `status` | `string` | Optional | `ALL` | `ALL`, `PAID`, `PENDING`, `FAILED`, `CANCELLED` | Filters invoice payment status. Note: `CANCELLED` is mapped to database status `FAILED`. |
+| `fromDate` | `string` | Optional | None | `YYYY-MM-DD` or ISO string | Invoices issued on or after this timestamp. |
+| `toDate` | `string` | Optional | None | `YYYY-MM-DD` or ISO string | Invoices issued on or before this timestamp (end of day). |
+
+### Business Logic
+
+1. **Tenant Isolation**: Only invoices belonging to the active `merchantId` and matching the tenant's current `revenueModel` (`COMMISSION` or `SUBSCRIPTION`) are returned.
+2. **Invoice Numbering**: Invoices adopt the custom prefix configured in `merchantRevenueSetting.taxInvoicePrefix` (default `RS-INV-`).
+3. **Driver Association**: Includes driver first name, last name, and driver ID.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Invoices list fetched successfully",
+  "data": {
+    "invoices": [
+      {
+        "invoiceId": "mbi-982341-a1b2",
+        "invoiceNumber": "RS-INV-00142",
+        "driver": {
+          "driverId": "drv_883192",
+          "name": "James Wilson"
+        },
+        "amount": 150.00,
+        "type": "COMMISSION",
+        "date": "2026-02-28T14:30:00.000Z",
+        "status": "PAID"
+      },
+      {
+        "invoiceId": "mbi-982342-c3d4",
+        "invoiceNumber": "RS-INV-00143",
+        "driver": {
+          "driverId": "drv_994123",
+          "name": "Sarah Chen"
+        },
+        "amount": 49.99,
+        "type": "SUBSCRIPTION",
+        "date": "2026-02-27T10:15:00.000Z",
+        "status": "PAID"
+      }
+    ],
+    "pagination": {
+      "total": 240,
+      "page": 1,
+      "limit": 10,
+      "pages": 24
+    }
+  }
+}
+```
+
+---
+
+## 3. Export Invoices
+
+`GET /v1/merchant/billing/invoices/export`
+
+Returns raw unpaginated invoice records (up to 10,000 items) suitable for client-side CSV/Excel spreadsheet generation.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `search` | `string` | Optional | None | Free text string | Filter exported invoices by invoice number, ID, or driver name. |
+| `status` | `string` | Optional | `ALL` | `ALL`, `PAID`, `PENDING`, `FAILED`, `CANCELLED` | Filter invoices by status. |
+| `fromDate` | `string` | Optional | None | `YYYY-MM-DD` | Start date boundary. |
+| `toDate` | `string` | Optional | None | `YYYY-MM-DD` | End date boundary. |
+
+### Business Logic
+
+1. Bypasses standard pagination by forcing `limit: 10000`.
+2. Returns a clean flat array of invoice objects directly in the `data` field.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Invoices data for export fetched successfully",
+  "data": [
+    {
+      "invoiceId": "mbi-982341-a1b2",
+      "invoiceNumber": "RS-INV-00142",
+      "driver": {
+        "driverId": "drv_883192",
+        "name": "James Wilson"
+      },
+      "amount": 150.00,
+      "type": "COMMISSION",
+      "date": "2026-02-28T14:30:00.000Z",
+      "status": "PAID"
+    }
+  ]
+}
+```
+
+---
+
+## 4. Get Invoice Details
+
+`GET /v1/merchant/billing/invoices/:invoiceId`
+
+Fetches granular details of a specific tax invoice, including merchant GST info, driver contact, linked ride booking details, and the complete immutable fare snapshot breakdown.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `invoiceId` | `string` | Required | The UUID `invoiceId` or alphanumeric `invoiceNumber` (e.g. `RS-INV-00142`). |
+
+### Business Logic
+
+1. Matches either `invoiceId` or `invoiceNumber` scoped to `req.merchantId`.
+2. Resolves merchant legal business name and GSTIN.
+3. If linked to a ride booking, extracts route data (`pickupAddress`, `dropAddress`, `bookingType`, `vehicleCategoryName`).
+4. Extracts immutable `fareBreakdownSnapshot` containing base fare, distance/time components, driver allowance, discounts, GST tax percentage, and final fare.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Invoice details fetched successfully",
+  "data": {
+    "invoiceId": "mbi-982341-a1b2",
+    "invoiceNumber": "RS-INV-00142",
+    "issuedAt": "2026-02-28T14:30:00.000Z",
+    "status": "PAID",
+    "paymentMethod": "ONLINE",
+    "pdfUrl": "/v1/merchant/billing/invoices/mbi-982341-a1b2/pdf",
+    "merchantDetails": {
+      "merchantId": "mer_491823",
+      "businessName": "Metro Fleet Mobility Pvt Ltd",
+      "gstNo": "07AAAAA0000A1Z5"
+    },
+    "bookingDetails": {
+      "bookingId": "bk-998877",
+      "displayId": "RS-BK-1001",
+      "bookingType": "NORMAL",
+      "vehicleCategoryName": "Sedan Prime",
+      "pickupAddress": "Connaught Place, New Delhi",
+      "dropAddress": "Cyber Hub, Gurugram"
+    },
+    "driverDetails": {
+      "driverId": "drv_883192",
+      "firstName": "James",
+      "lastName": "Wilson",
+      "phoneNo": "+919876543210"
+    },
+    "fareBreakdownSnapshot": {
+      "baseFare": 100.00,
+      "distanceFare": 250.00,
+      "timeFare": 40.00,
+      "driverAllowance": 0.00,
+      "discount": 30.00,
+      "subtotal": 360.00,
+      "taxPercentage": 5.0,
+      "taxAmount": 18.00,
+      "finalFare": 378.00,
+      "currency": "INR",
+      "currencySymbol": "₹"
+    }
+  }
+}
+```
+
+---
+
+## 5. Download Invoice PDF
+
+`GET /v1/merchant/billing/invoices/:invoiceId/pdf`
+
+Generates and streams a vector PDF tax invoice generated dynamically via `pdfmake`.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `invoiceId` | `string` | Required | Unique invoice identifier or invoice number. |
+
+### Business Logic & PDF Structure
+
+1. Sets HTTP headers:
+   - `Content-Type: application/pdf`
+   - `Content-Disposition: attachment; filename="Invoice-[invoiceId].pdf"`
+2. PDF contains:
+   - Header: `TAX INVOICE`
+   - Metadata: `Invoice No`, `Date`, Merchant Legal Name, and Merchant GSTIN.
+   - Driver & Customer breakdown.
+   - Line-item table detailing Base Amount, Taxes/GST, and Total Paid Amount.
+
+---
+
+## 6. Get Driver Settlements
+
+`GET /v1/merchant/billing/settlements`
+
+Retrieves a paginated ledger of payout disbursements and driver wallet settlements.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Records per page. |
+| `search` | `string` | Optional | None | Free text string | Matches payout ID, reference ID, driver ID, or driver name/phone. |
+| `status` | `string` | Optional | `ALL` | `ALL`, `COMPLETED`, `SETTLED`, `PROCESSING`, `PENDING`, `UNSETTLED`, `FAILED` | Payout status. Note: `SETTLED` maps to `COMPLETED`; `PENDING` maps to `PROCESSING`. |
+| `fromDate` | `string` | Optional | None | `YYYY-MM-DD` | Start date boundary. |
+| `toDate` | `string` | Optional | None | `YYYY-MM-DD` | End date boundary. |
+
+### Business Logic
+
+1. Queries `merchantPayout` table filtered strictly by `merchantId`.
+2. Normalizes frontend status filters into database enum values.
+3. Returns driver details, transferred amount, payment method (`UPI`, `BANK_TRANSFER`), payout date, and completion status.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Settlements list fetched successfully",
+  "data": {
+    "settlements": [
+      {
+        "settlementId": "D001",
+        "driver": {
+          "driverId": "drv_883192",
+          "name": "James Wilson"
+        },
+        "amount": 2500.00,
+        "paymentMethod": "UPI",
+        "date": "2026-02-28T14:00:00.000Z",
+        "status": "COMPLETED"
+      },
+      {
+        "settlementId": "D002",
+        "driver": {
+          "driverId": "drv_994123",
+          "name": "Sarah Chen"
+        },
+        "amount": 5000.00,
+        "paymentMethod": "BANK_TRANSFER",
+        "date": "2026-02-27T10:30:00.000Z",
+        "status": "COMPLETED"
+      }
+    ],
+    "pagination": {
+      "total": 58,
+      "page": 1,
+      "limit": 10,
+      "pages": 6
+    }
+  }
+}
+```

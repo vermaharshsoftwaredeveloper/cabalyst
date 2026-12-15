@@ -1,0 +1,4423 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// CORE ENUMS
+// ============================================================
+
+enum CanceledBy {
+  PASSENGER
+  DRIVER
+  NOT_CANCELED
+}
+
+enum TripSource {
+  WEB
+  APP
+}
+
+enum RequestStatus {
+  SENT
+  ACCEPTED
+  DECLINED
+  TIMED_OUT
+  PENDING
+  MISSED
+}
+
+enum RideStatus {
+  SEARCHING
+  WAITING
+  ACCEPTED
+  ARRIVED
+  IN_PROGRESS
+  COMPLETED
+  CANCELED
+  NO_DRIVER_FOUND
+  SCHEDULED
+  SCHEDULED_CONFIRMED
+  PAYMENT_REQUIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum CashCollectionStatus {
+  PENDING
+  COLLECTED
+  SETTLED
+  FAILED
+}
+
+enum BookingType {
+  NORMAL
+  RENTAL
+  OUTSTATION
+  PARCEL
+  AIRPORT
+}
+
+enum PromoDiscountType {
+  PERCENTAGE
+  FIXED
+}
+
+enum PromoLocationScope {
+  GLOBAL
+  STATE
+  CITY
+}
+
+enum BannerAppTarget {
+  USER
+  DRIVER
+}
+
+enum ReferralProgramType {
+  RIDER
+  DRIVER
+}
+
+enum ReferralRewardStatus {
+  PENDING
+  CREDITED
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentMethod {
+  CASH
+  ONLINE
+  CASHFREE
+  WALLET
+  CARD
+  UPI
+}
+
+enum BookedForType {
+  SELF
+  OTHER
+}
+
+enum InvoiceStatus {
+  ISSUED
+  PAID
+  VOID
+}
+
+enum SavedPaymentType {
+  CARD
+  UPI
+  CASH
+}
+
+enum RewardTransactionType {
+  CREDIT
+  DEBIT
+}
+
+enum RewardSourceType {
+  REFERRAL
+  MILESTONE
+  REDEMPTION
+  MANUAL
+  ADJUSTMENT
+}
+
+enum RewardMetricType {
+  COMPLETED_RIDES
+}
+
+enum RewardRedemptionStatus {
+  RESERVED
+  APPLIED
+  RELEASED
+  CANCELLED
+}
+
+enum RewardOwnerType {
+  USER
+  DRIVER
+}
+
+enum ShareRideType {
+  SMS
+  WHATSAPP
+  LINK
+}
+
+enum EmergencyAlertType {
+  SOS
+  CALL
+  SMS
+  SAFETY_REPORT
+}
+
+enum AppLanguage {
+  ENGLISH
+  HINDI
+}
+
+enum OtpType {
+  EMAIL
+  PHONE
+}
+
+enum OtpPurpose {
+  LOGIN
+  SIGNUP
+  FORGOT_PASSWORD
+  VERIFY_PHONE
+  VERIFY_EMAIL
+}
+
+enum Provider {
+  GOOGLE
+  FACEBOOK
+  EMAIL
+  MOBILE
+}
+
+enum Role {
+  SUPER_ADMIN
+  PASSENGER
+  DRIVER
+  ADMIN
+  STAFF
+  MERCHANT_OWNER
+  MERCHANT_ADMIN
+  MERCHANT_STAFF
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum Status {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum MerchantStatus {
+  ACTIVE
+  INACTIVE
+  BLOCKED
+}
+
+enum MerchantCorsOriginType {
+  MERCHANT_WEB
+  WEB_APP
+  DRIVER_WEB
+  LANDING_PAGE
+  OTHER
+}
+
+enum MerchantFeatureKey {
+  WEB_ACCESS
+  APP_ACCESS
+  EMAIL
+  LOCAL_RIDE
+  LIVE_TRACKING
+  RENTAL
+  OUTSTATION
+  AIRPORT
+  PARCEL
+  SCHEDULED_BOOKING
+  DRIVER_MANAGEMENT
+  VEHICLE_MANAGEMENT
+  USER_MANAGEMENT
+  PRICING_RULES
+  PROMO_CODES
+  DOCUMENT_MANAGEMENT
+  REPORTS
+  NOTIFICATIONS
+  WALLET
+  REFERRAL
+}
+
+enum SessionStatus {
+  ACTIVE
+  REPLACED
+  SIGNED_OUT
+  EXPIRED
+}
+
+enum OnboardingStatus {
+  PERSONAL
+  VEHICLE
+  PENDING
+  COMPLETED
+  REJECTED
+}
+
+enum VehicleSuperType {
+  BIKE
+  AUTO
+  CAR
+}
+
+enum MerchantDocumentTargetType {
+  DRIVER
+  VEHICLE
+}
+
+enum TransactionType {
+  CREDIT
+  DEBIT
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  SUCCESS
+}
+
+enum WalletReferenceType {
+  BOOKING
+  REFERRAL
+  MANUAL
+  PROMO
+  DRIVER_SUBSCRIPTION
+}
+
+// ============================================================
+// ADMIN ENUMS
+// ============================================================
+
+enum AdminDocumentTargetType {
+  DRIVER
+  VEHICLE
+  PASSENGER
+}
+
+enum AdminDocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  REUPLOAD_REQUESTED
+}
+
+enum AdminDocumentVerificationType {
+  MANUAL
+  AUTO
+  NONE
+}
+
+enum AdminNotificationChannel {
+  PUSH
+  SMS
+  EMAIL
+  IN_APP
+}
+
+enum AdminNotificationAudienceType {
+  ALL_USERS
+  DRIVERS_ONLY
+  RIDERS_ONLY
+  CUSTOM
+}
+
+enum AdminNotificationCampaignStatus {
+  DRAFT
+  SCHEDULED
+  PROCESSING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum AdminNotificationRecipientStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+  READ
+}
+
+enum AdminGeoFenceType {
+  OPERATIONAL
+  RESTRICTED
+  SURGE
+}
+
+enum AdminSurchargeType {
+  FIXED
+  PERCENTAGE
+}
+
+enum AdminTemplateChannel {
+  EMAIL
+  SMS
+}
+
+enum AdminSettingGroup {
+  BOOKING
+  DRIVER
+  SAFETY
+  SERVICE
+  PAYMENT
+  PRICING
+  NOTIFICATION
+  GENERAL
+}
+
+//===================== parcel enums =========================
+
+enum ParcelStage {
+  BOOKED
+  SEARCHING_DRIVER
+  DRIVER_ASSIGNED
+  DRIVER_ARRIVED_PICKUP
+  PARCEL_PICKED
+  IN_TRANSIT
+  DRIVER_ARRIVED_DROP
+  DELIVERED
+  DELIVERY_FAILED
+  CANCELLED
+  RETURN_INITIATED
+  RETURNED_TO_SENDER
+}
+
+enum PayAtType {
+  PICKUP
+  DROP
+}
+
+enum ParcelCategory {
+  DOCUMENT
+  SMALL_PACKAGE
+  LARGE_PACKAGE
+  MEDIUM_PACKAGE
+  FRAGILE
+  OTHER
+}
+
+// ================================= parcel enums ===============================
+
+enum AirportTripType {
+  DROP_TO_AIRPORT
+  PICKUP_FROM_AIRPORT
+}
+
+enum AirportRideStage {
+  BOOKED
+  SCHEDULED
+  SEARCHING_DRIVER
+  DRIVER_ASSIGNED
+  DRIVER_EN_ROUTE
+  DRIVER_ARRIVED_PICKUP
+  PASSENGER_PICKED
+  IN_TRANSIT
+  REACHED_AIRPORT
+  COMPLETED
+  CANCELLED
+  MISSED
+  FAILED
+}
+
+enum RentalRideStage {
+  BOOKED
+  SCHEDULED
+  SEARCHING_DRIVER
+  DRIVER_ASSIGNED
+  DRIVER_EN_ROUTE
+  DRIVER_ARRIVED_PICKUP
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+enum OutstationTripMode {
+  ONE_WAY
+  ROUND_TRIP
+}
+
+enum OutstationRideStage {
+  BOOKED
+  SCHEDULED
+  SEARCHING_DRIVER
+  DRIVER_ASSIGNED
+  DRIVER_EN_ROUTE
+  DRIVER_ARRIVED_PICKUP
+  IN_PROGRESS
+  PAUSED
+  RETURN_IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+// ============================================================
+// LOCATION MODELS
+// ============================================================
+
+/// State master.
+model State {
+  id        String   @id @unique
+  name      String   @unique
+  code      String
+  countryId String   @map("country_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  cities City[]
+
+  taxes                   Tax[]
+  pricingRules            PricingRule[]
+  promoCodes              PromoCode[]              @relation("PromoCodeState")
+  driverSubscriptionPlans DriverSubscriptionPlan[]
+  tourPackages            TourPackage[]
+
+  @@index([countryId])
+  @@index([code])
+  @@index([name])
+  @@map("state_table")
+}
+
+/// City master.
+model City {
+  id        String   @id @unique
+  name      String
+  latitude  Decimal?
+  longitude Decimal?
+
+  stateId String @map("state_id")
+
+  isActive Boolean @default(true) @map("is_active")
+
+  state            State              @relation(fields: [stateId], references: [id])
+  driverProfile    DriverProfile[]
+  passengerProfile PassengerProfile[]
+
+  pickupRoutes Route[] @relation("PickupRoutes")
+  dropRoutes   Route[] @relation("DropRoutes")
+  originCityRoutes      IntercityRoute[] @relation("OriginCityRoutes")
+  destinationCityRoutes IntercityRoute[] @relation("DestinationCityRoutes")
+
+  pickupBookings Booking[] @relation("PickupCity")
+  dropBookings   Booking[] @relation("DropCity")
+
+  adminCommissionRules    AdminCommissionRule[]
+  adminSurchargeRules     AdminSurchargeRule[]
+  promoCodes              PromoCode[]              @relation("PromoCodeCity")
+  pricingRules            PricingRule[]
+  serviceZones            ServiceZone[]
+  driverSubscriptionPlans DriverSubscriptionPlan[]
+
+  @@unique([name, stateId])
+  @@index([stateId])
+  @@index([name])
+  @@index([isActive])
+  @@map("city_table")
+}
+
+// ============================================================
+// USER / AUTH MODELS
+// ============================================================
+
+/// Merchant tenant root model.
+model Merchant {
+  merchantId    String         @id @default(uuid()) @map("merchant_id")
+  displayId     String?        @unique @map("display_id")
+  code          String?        @unique
+  name          String?
+  legalName     String?        @map("legal_name")
+  contactName   String?        @map("contact_name")
+  email         String?        @unique
+  phoneNo       String?        @unique @map("phone_no")
+  logoUrl       String?        @map("logo_url")
+  address       String?        @map("address")
+  status        MerchantStatus @default(ACTIVE)
+  gstNo         String?        @map("gst_no")
+  panNo         String?        @map("pan_no")
+  blockedReason String?        @map("blocked_reason")
+  blockedAt     DateTime?      @map("blocked_at")
+  unblockedAt   DateTime?      @map("unblocked_at")
+  isDeleted     Boolean        @default(false) @map("is_deleted")
+  deletedAt     DateTime?      @map("deleted_at")
+  createdBy     String?        @map("created_by")
+  updatedBy     String?        @map("updated_by")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  // --- SaaS Plan details & Revenue Model ---
+  revenueModel                RevenueModel                 @default(COMMISSION) @map("revenue_model")
+  currentPlanId               String?                      @map("current_plan_id")
+  currentPlan                 SaaSPlan?                    @relation(fields: [currentPlanId], references: [id], onDelete: SetNull)
+  smsTokenBalance             Int                          @default(0) @map("sms_token_balance")
+  googleApiTokenBalance       Int                          @default(0) @map("google_api_token_balance")
+  webrtcMinutesBalance        Int                          @default(0) @map("webrtc_minutes_balance")
+  webrtcMinutesAllocated      Int                          @default(0) @map("webrtc_minutes_allocated")
+
+  // --- Dual-Bucket Token Tracking (Monthly Quota Bucket) ---
+  monthlyGoogleTokenQuota       Int                          @default(0) @map("monthly_google_token_quota")
+  monthlyGoogleTokensRemaining Int                          @default(0) @map("monthly_google_tokens_remaining")
+  monthlySmsTokenQuota          Int                          @default(0) @map("monthly_sms_token_quota")
+  monthlySmsTokensRemaining     Int                          @default(0) @map("monthly_sms_tokens_remaining")
+  monthlyWebRtcQuota            Int                          @default(0) @map("monthly_webrtc_quota")
+  monthlyWebRtcRemaining        Int                          @default(0) @map("monthly_webrtc_remaining")
+
+  // --- Overage Usage Tracking (Billed Nightly to MerchantWallet) ---
+  unbilledSmsOverage           Int                          @default(0) @map("unbilled_sms_overage")
+  unbilledGoogleOverage        Int                          @default(0) @map("unbilled_google_overage")
+  unbilledWebRtcOverageMins    Int                          @default(0) @map("unbilled_webrtc_overage_mins")
+  lastNightlyBillingAt         DateTime?                    @map("last_nightly_billing_at")
+
+  // --- Firebase Storage Allocation & Persistent Usage Tracking (in bytes) ---
+  planStorageBytes              Decimal                      @default(0) @db.Decimal(20, 0) @map("plan_storage_bytes")
+  storageUsedBytes              Decimal                      @default(0) @db.Decimal(20, 0) @map("storage_used_bytes")
+  storageAlertSentAt            DateTime?                    @map("storage_alert_sent_at")
+
+  // --- Razorpay Auto-Pay & Billing Details ---
+  razorpayCustomerId          String?                      @map("razorpay_customer_id")
+
+  gstOnSubscription           Decimal?                     @map("gst_on_subscription")
+  driverSubscriptionPlans     DriverSubscriptionPlan[]
+  driverSubscriptionPurchases DriverSubscriptionPurchase[]
+
+  users                      User[]
+  sessions                   UserSession[]
+  bookings                   Booking[]
+  vehicles                   Vehicle[]
+  promoCodes                 PromoCode[]
+  banners                    AdminBanner[]
+  referralConfigs            AdminReferralConfig[]
+  referrals                  Referral[]
+  rewardSettings             RewardSetting[]
+  milestoneRules             AdminMilestoneRule[]
+  pricingRules               PricingRule[]
+  documentRules              MerchantDocumentRule[]
+  driverDocuments            MerchantDriverDocument[]
+  vehicleDocuments           MerchantVehicleDocument[]
+  featureAccesses            MerchantFeatureAccess[]
+  accessGrants               MerchantAccessGrant[]
+  accessAuditLogs            MerchantAccessAuditLog[]
+  auditLogs                  MerchantAuditLog[]
+  infoPages                  MerchantInfoPage[]
+  vehicleCategorySuggestions VehicleCategorySuggestion[]
+  subscriptions              MerchantSubscription[]
+  saasInvoices               SaaSInvoice[]
+  merchantWallet             MerchantWallet?
+  coupons                    Coupon[]
+  geofenceZones              AdminGeoFenceZone[]
+  employeeProfiles           MerchantEmployeeProfile[]
+  permissionGroups           MerchantPermissionGroup[]
+  billingInvoices            MerchantBillingInvoice[]
+  settlements                MerchantSettlement[]
+  payouts                    MerchantPayout[]
+  paymentGatewayConfigs      MerchantPaymentConfig[]
+  paymentTransactions        PaymentTransaction[]
+  platformSettings           MerchantSetting?
+  revenueSetting             MerchantRevenueSetting?
+  cmsContents                CmsContent[]
+  cmsFaqs                    CmsFaq[]
+  cmsMedia                   CmsMedia?
+  cashCollections            MerchantCashCollection[]
+  enquiries                  MerchantEnquiry[]
+  leads                      Lead[]
+  leadFields                 MerchantLeadField[]
+  leadSetting                MerchantLeadSetting?
+  tourPackages               TourPackage[]
+  tourPackageEnquiries       TourPackageEnquiry[]
+  intercityRoutes            IntercityRoute[]
+  tokenConsumptionLogs       TokenConsumptionLog[]
+  corsOrigins                MerchantCorsOrigin[]
+  savedPaymentMethods        SavedPaymentMethod[]
+  callLogs                   CallLog[]
+  storageObjects             MerchantStorageObject[]
+
+  @@index([name])
+  @@index([status])
+  @@index([isDeleted])
+  @@map("merchant_table")
+}
+
+/// Dynamic CORS Origin whitelist per merchant.
+model MerchantCorsOrigin {
+  id         String                 @id @default(uuid()) @map("id")
+  merchantId String                 @map("merchant_id")
+  origin     String                 @map("origin")
+  type       MerchantCorsOriginType @default(MERCHANT_WEB) @map("type")
+  isActive   Boolean                @default(true) @map("is_active")
+  createdAt  DateTime               @default(now()) @map("created_at")
+  updatedAt  DateTime               @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@unique([merchantId, origin])
+  @@index([merchantId])
+  @@index([origin])
+  @@index([type])
+  @@index([isActive])
+  @@map("merchant_cors_origins")
+}
+
+/// Merchant feature gate / access control model.
+model MerchantFeatureAccess {
+  id         String             @id @default(uuid())
+  merchantId String             @map("merchant_id")
+  featureKey MerchantFeatureKey @map("feature_key")
+  enabled    Boolean            @default(true) @map("enabled")
+  operations Json?              @map("operations")
+  config     Json?              @map("config")
+  createdBy  String?            @map("created_by")
+  updatedBy  String?            @map("updated_by")
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@unique([merchantId, featureKey])
+  @@index([merchantId])
+  @@index([featureKey])
+  @@index([enabled])
+  @@map("merchant_feature_access_table")
+}
+
+/// Merchant delegated access grant per user and feature.
+model MerchantAccessGrant {
+  id         String             @id @default(uuid())
+  merchantId String             @map("merchant_id")
+  userId     String             @map("user_id")
+  featureKey MerchantFeatureKey @map("feature_key")
+  operations Json               @map("operations")
+  isActive   Boolean            @default(true) @map("is_active")
+  grantedBy  String?            @map("granted_by")
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @updatedAt @map("updated_at")
+
+  merchant      Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  user          User     @relation("MerchantAccessGrantTargetUser", fields: [userId], references: [uid], onDelete: Cascade)
+  grantedByUser User?    @relation("MerchantAccessGrantGrantedByUser", fields: [grantedBy], references: [uid], onDelete: SetNull)
+
+  @@unique([merchantId, userId, featureKey])
+  @@index([merchantId])
+  @@index([userId])
+  @@index([featureKey])
+  @@index([isActive])
+  @@index([grantedBy])
+  @@map("merchant_access_grant_table")
+}
+
+/// Merchant audit trail.
+model MerchantAuditLog {
+  id          String   @id @default(uuid())
+  merchantId  String   @map("merchant_id")
+  action      String
+  entityId    String?  @map("entity_id")
+  oldValue    Json?    @map("old_value")
+  newValue    Json?    @map("new_value")
+  performedBy String?  @map("performed_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([action])
+  @@index([performedBy])
+  @@map("merchant_audit_logs")
+}
+
+/// Audit trail for merchant access grants and revokes.
+model MerchantAccessAuditLog {
+  id           String              @id @default(uuid())
+  merchantId   String              @map("merchant_id")
+  targetUserId String?             @map("target_user_id")
+  featureKey   MerchantFeatureKey? @map("feature_key")
+  action       String
+  oldValue     Json?               @map("old_value")
+  newValue     Json?               @map("new_value")
+  performedBy  String?             @map("performed_by")
+  createdAt    DateTime            @default(now()) @map("created_at")
+
+  merchant        Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  targetUser      User?    @relation("MerchantAccessAuditTargetUser", fields: [targetUserId], references: [uid], onDelete: SetNull)
+  performedByUser User?    @relation("MerchantAccessAuditPerformedByUser", fields: [performedBy], references: [uid], onDelete: SetNull)
+
+  @@index([merchantId])
+  @@index([targetUserId])
+  @@index([featureKey])
+  @@index([action])
+  @@index([performedBy])
+  @@map("merchant_access_audit_logs")
+}
+
+/// Main user account model.
+model User {
+  uid       String  @id @unique
+  displayId String? @unique @map("display_id")
+  email     String?
+  phoneNo   String? @map("phone_no")
+
+  countryCode String?   @map("country_code")
+  provider    Provider?
+  providerId  String?   @map("provider_id")
+  password    String?
+  userRole    Role      @default(PASSENGER) @map("user_role")
+  merchantId  String?   @map("merchant_id")
+
+  createdAt    DateTime  @default(now()) @map("created_at")
+  isSuperAdmin Boolean   @default(false) @map("is_super_admin")
+  isDeleted    Boolean   @default(false) @map("is_deleted")
+  deletedAt    DateTime? @map("deleted_at")
+
+  passengerProfile                 PassengerProfile?
+  driverProfile                    DriverProfile?
+  employeeProfile                  EmployeeProfile?
+  merchantEmployeeProfile          MerchantEmployeeProfile? @relation("UserToMerchantEmployeeProfile")
+  sessions                         UserSession[]
+  merchantAccessGrantsReceived     MerchantAccessGrant[]    @relation("MerchantAccessGrantTargetUser")
+  merchantAccessGrantsGiven        MerchantAccessGrant[]    @relation("MerchantAccessGrantGrantedByUser")
+  merchantAccessAuditLogsTargeted  MerchantAccessAuditLog[] @relation("MerchantAccessAuditTargetUser")
+  merchantAccessAuditLogsPerformed MerchantAccessAuditLog[] @relation("MerchantAccessAuditPerformedByUser")
+  wallet                           Wallet?
+  favoriteLocations                FavoriteLocation[]
+  savedLocations                   SavedLocation[]
+  recentAddresses                  RecentAddress[]
+  merchant                         Merchant?                @relation(fields: [merchantId], references: [merchantId], onDelete: SetNull)
+  collectedCash                    MerchantCashCollection[] @relation("CollectedByAdmin")
+
+  fullName     String? @map("full_name")
+  profileImage String? @map("profile_image")
+
+  isPhoneVerified Boolean @default(false) @map("is_phone_verified")
+  isEmailVerified Boolean @default(false) @map("is_email_verified")
+
+  referralCode String? @unique @map("referral_code")
+  referredBy   String? @map("referred_by")
+
+  deviceToken   String?  @map("device_token")
+  lastLatitude  Decimal? @map("last_latitude")
+  lastLongitude Decimal? @map("last_longitude")
+
+  rewardCoins     Int     @default(0) @map("reward_coins")
+  activeSessionId String? @map("active_session_id")
+
+  emergencyContacts     EmergencyContact[]
+  paymentMethods        SavedPaymentMethod[]
+  userSetting           UserSetting?
+  rewardTransactions    RewardTransaction[]
+  milestoneAchievements MilestoneAchievement[]
+  sharedRides           RideShare[]
+  emergencyAlerts       EmergencyAlert[]
+
+  reviewsGiven      Review[]          @relation("ReviewerUser")
+  sentReferrals     Referral[]        @relation("ReferralReferrer")
+  receivedReferrals Referral[]        @relation("ReferralReferee")
+  enquiries         MerchantEnquiry[]
+  callerCalls       CallLog[]         @relation("CallerCalls")
+  receiverCalls     CallLog[]         @relation("ReceiverCalls")
+
+  @@index([phoneNo])
+  @@index([email])
+  @@index([referralCode])
+  @@index([merchantId])
+  @@unique([phoneNo, merchantId, userRole], name: "user_phone_merchant_role_unique")
+  @@unique([email, merchantId, userRole], name: "user_email_merchant_role_unique")
+  @@map("user_table")
+}
+
+/// OTP storage model.
+model Otp {
+  id          Int        @id @default(autoincrement())
+  identifier  OtpType
+  purpose     OtpPurpose @default(LOGIN)
+  otpHash     String
+  email       String?
+  phone       String?
+  countryCode String?    @map("country_code")
+  expiresAt   DateTime
+  used        Boolean    @default(false)
+  createdAt   DateTime   @default(now())
+
+  resendCount Int @default(0) @map("resend_count")
+
+  @@index([phone, identifier])
+  @@index([email, identifier])
+  @@map("otp_table")
+}
+
+/// Restore password token model.
+model RestorePassword {
+  id        Int      @id @default(autoincrement())
+  email     String
+  token     String
+  expiresAt DateTime @map("expires_at")
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("restore_password_table")
+}
+
+/// Revoked app JWT token model.
+model RevokedToken {
+  id        Int      @id @default(autoincrement())
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("revoked_token_table")
+}
+
+/// App login session record used to enforce single-device sessions for passenger and driver roles.
+model UserSession {
+  id                  String        @id @default(uuid())
+  userId              String        @map("user_id")
+  role                Role
+  status              SessionStatus @default(ACTIVE)
+  merchantId          String?       @map("merchant_id")
+  deviceId            String?       @map("device_id")
+  deviceName          String?       @map("device_name")
+  platform            String?
+  ipAddress           String?       @map("ip_address")
+  userAgent           String?       @map("user_agent")
+  fcmToken            String?       @map("fcm_token")
+  replacedBySessionId String?       @map("replaced_by_session_id")
+  revokedAt           DateTime?     @map("revoked_at")
+  expiresAt           DateTime      @map("expires_at")
+  lastSeenAt          DateTime?     @map("last_seen_at")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [uid], onDelete: Cascade)
+  merchant Merchant? @relation(fields: [merchantId], references: [merchantId], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([merchantId, status])
+  @@index([expiresAt])
+  @@map("user_session_table")
+}
+
+// ============================================================
+// PASSENGER MODELS
+// ============================================================
+
+/// Passenger profile model.
+model PassengerProfile {
+  passengerId      String    @id @map("uid")
+  firstName        String    @map("first_name")
+  lastName         String?   @map("last_name")
+  profilePic       String?   @map("profile_pic")
+  dateOfBirth      DateTime? @map("date_of_birth")
+  gender           Gender?
+  status           Status
+  onboardingStatus Boolean   @default(true) @map("onboarding_status")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime? @default(now()) @map("updated_at")
+
+  rideOtp  String  @map("ride_otp")
+  fcmToken String? @map("fcm_token")
+
+  cityId String? @map("city_id")
+  city   City?   @relation(fields: [cityId], references: [id])
+
+  referralCode String @unique @map("referral_code")
+
+  isBlockedByAdmin Boolean @default(false) @map("is_blocked_by_admin")
+  blockReason      String? @map("block_reason")
+
+  user     User?     @relation(fields: [passengerId], references: [uid])
+  bookings Booking[] @relation("PassengerBookings")
+  invoices Invoice[]
+
+  adminPromoUsages AdminPromoUsage[]
+  coupons          Coupon[]
+
+  @@index([cityId])
+  @@index([createdAt])
+  @@index([referralCode])
+  @@index([status])
+  @@index([fcmToken])
+  @@map("passenger_profile_table")
+}
+
+/// Passenger emergency contacts.
+model EmergencyContact {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  name         String
+  countryCode  String?  @map("country_code")
+  relationship String?
+  phoneNo      String   @map("phone_no")
+  email        String?  @map("email")
+  isPrimary    Boolean  @default(false) @map("is_primary")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@unique([userId, phoneNo])
+  @@index([userId])
+  @@map("emergency_contact_table")
+}
+
+/// Passenger quick favorite locations (No name label).
+model FavoriteLocation {
+  id        String @id @default(uuid())
+  address   String
+  latitude  Float
+  longitude Float
+
+  createdAt DateTime @default(now())
+
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("favorite_location_table")
+}
+
+/// Passenger saved locations with custom label & optional mobile number.
+model SavedLocation {
+  id           String  @id @default(uuid())
+  name         String
+  address      String
+  latitude     Float
+  longitude    Float
+  mobileNumber String? @map("mobile_number")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@unique([userId, name])
+  @@index([userId])
+  @@map("saved_location_table")
+}
+
+/// Passenger saved trip presets.
+model SavedAddress {
+  id String @id @default(uuid())
+
+  pickupLat     Float
+  pickupLong    Float
+  pickupAddress String
+
+  dropLat     Float
+  dropLong    Float
+  dropAddress String
+
+  data Json[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("saved_address")
+}
+
+model RecentAddress {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  latitude  Float
+  longitude Float
+  address   String
+  type      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt])
+  @@map("recent_address_table")
+}
+
+// ============================================================
+// DRIVER MODELS
+// ============================================================
+
+/// Driver profile model.
+model DriverProfile {
+  driverId         String           @id @unique @map("uid")
+  firstName        String           @map("first_name")
+  lastName         String           @map("last_name")
+  profilePic       String           @map("profile_pic")
+  dateOfBirth      DateTime         @map("date_of_birth")
+  gender           Gender
+  status           Status
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime?        @default(now()) @map("updated_at")
+  onboardingStatus OnboardingStatus @default(PERSONAL) @map("onboarding_status")
+  locationLat      Decimal?         @map("location_lat")
+  locationLong     Decimal?         @map("location_long")
+
+  availibility    Boolean?
+  rejectionReason String?  @map("rejection_reason")
+  fcmToken        String?  @map("fcm_token")
+
+  subscriptionExpiresAt DateTime? @map("subscription_expires_at")
+
+  isOnline         Boolean   @default(false) @map("is_online")
+  isAvailable      Boolean   @default(false) @map("is_available")
+  isBlockedByAdmin Boolean   @default(false) @map("is_blocked_by_admin")
+  blockReason      String?   @map("block_reason")
+  approvedAt       DateTime? @map("approved_at")
+  approvedBy       String?   @map("approved_by")
+  commissionRate   Decimal?  @map("commission_rate")
+  isMerchantOwned  Boolean   @default(false) @map("is_merchant_owned")
+
+  vehicleId String?  @unique @map("vehicle_id")
+  vehicle   Vehicle? @relation(fields: [vehicleId], references: [vehicleId])
+
+  cityId String? @map("city_id")
+  city   City?   @relation(fields: [cityId], references: [id])
+
+  user            User?            @relation(fields: [driverId], references: [uid])
+  bookings        Booking[]        @relation("DriverBookings")
+  bookingRequests BookingRequest[]
+
+  invoices               Invoice[]
+  activityLogs           DriverActivityLog[]
+  documents              DriverDocument[]
+  merchantDocuments      MerchantDriverDocument[]
+  emergencyContacts      DriverEmergencyContact[]
+  bankDetail             DriverBankDetail?
+  setting                DriverSetting?
+  sentDriverReferrals    DriverReferral[]             @relation("DriverSentReferrals")
+  receivedDriverReferral DriverReferral?              @relation("DriverReceivedReferral")
+  subscriptionPurchases  DriverSubscriptionPurchase[]
+
+  adminCommissionRules AdminCommissionRule[]
+  billingInvoices      MerchantBillingInvoice[]
+  settlements          MerchantSettlement[]
+  payouts              MerchantPayout[]
+  cashCollections      MerchantCashCollection[]
+
+  @@index([cityId])
+  @@index([isOnline])
+  @@index([isAvailable])
+  @@index([cityId, isOnline])
+  @@index([cityId, isAvailable])
+  @@index([fcmToken])
+  @@map("driver_profile_table")
+}
+
+/// Driver emergency contacts.
+model DriverEmergencyContact {
+  id           String   @id @default(uuid())
+  driverId     String   @map("driver_id")
+  name         String
+  relationship String?
+  countryCode  String?  @map("country_code")
+  phoneNo      String   @map("phone_no")
+  email        String?  @map("email")
+  isPrimary    Boolean  @default(false) @map("is_primary")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  driver DriverProfile @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+
+  @@unique([driverId, phoneNo])
+  @@index([driverId])
+  @@index([driverId, isActive])
+  @@map("driver_emergency_contact_table")
+}
+
+/// Driver payout bank details.
+model DriverBankDetail {
+  id                    String   @id @default(uuid())
+  driverId              String   @unique @map("driver_id")
+  accountHolderName     String   @map("account_holder_name")
+  bankName              String   @map("bank_name")
+  accountNumber         String   @map("account_number")
+  ifsc                  String   @map("ifsc")
+  associatedPhoneNumber String   @map("associated_phone_number")
+  upiId                 String?  @map("upi_id")
+  isPrimary             Boolean  @default(true) @map("is_primary")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  driver DriverProfile @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+
+  @@map("driver_bank_detail_table")
+}
+
+/// Driver app settings.
+model DriverSetting {
+  id                  String   @id @default(uuid())
+  driverId            String   @unique @map("driver_id")
+  languageId          String?  @map("language_id")
+  endOfDayDestination String?  @map("end_of_day_destination")
+  backToBackTrips     Boolean  @default(false) @map("back_to_back_trips")
+  notificationSounds  Boolean  @default(true) @map("notification_sounds")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  driver   DriverProfile      @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+  language LanguageDirectory? @relation(fields: [languageId], references: [languageId], onDelete: SetNull)
+
+  @@index([languageId])
+  @@map("driver_setting_table")
+}
+
+/// Driver referral tracking ledger.
+model DriverReferral {
+  id                    String               @id @default(uuid())
+  invitorId             String               @map("invitor_id")
+  inviteeId             String               @unique @map("invitee_id")
+  referralType          ReferralProgramType  @default(DRIVER) @map("referral_type")
+  rewardStatus          ReferralRewardStatus @default(PENDING) @map("reward_status")
+  referrerBonusAmount   Decimal?             @map("referrer_bonus_amount")
+  refereeBonusAmount    Decimal?             @map("referee_bonus_amount")
+  minRidesForActivation Int?                 @map("min_rides_for_activation")
+  maxReferralsPerUser   Int?                 @map("max_referrals_per_user")
+  completedRidesCount   Int                  @default(0) @map("completed_rides_count")
+  isRewardGiven         Boolean              @default(false) @map("is_reward_given")
+  rewardedAt            DateTime?            @map("rewarded_at")
+  createdAt             DateTime             @default(now()) @map("created_at")
+  updatedAt             DateTime             @updatedAt @map("updated_at")
+
+  invitor DriverProfile @relation("DriverSentReferrals", fields: [invitorId], references: [driverId], onDelete: Cascade)
+  invitee DriverProfile @relation("DriverReceivedReferral", fields: [inviteeId], references: [driverId], onDelete: Cascade)
+
+  @@index([invitorId])
+  @@index([inviteeId])
+  @@index([referralType])
+  @@index([rewardStatus])
+  @@map("driver_referral_table")
+}
+
+/// Driver online/offline session log.
+model DriverActivityLog {
+  id        String    @id @default(uuid())
+  driverId  String    @map("driver_id")
+  onlineAt  DateTime  @map("online_at")
+  offlineAt DateTime? @map("offline_at")
+
+  driver DriverProfile @relation(fields: [driverId], references: [driverId])
+
+  createdAt DateTime @default(now())
+
+  @@index([driverId])
+  @@index([driverId, onlineAt])
+  @@index([onlineAt])
+  @@map("driver_activity_log")
+}
+
+/// Legacy driver documents model.
+model DriverDocs {
+  driverDocId            String  @id @map("did")
+  drivingLicenseFrontPic String? @map("driving_license_front")
+  drivingLicenseBackPic  String? @map("driving_license_back")
+  drivingLicenseNo       String  @unique @map("driving_license_no")
+  aadharFront            String? @map("aadhar_front")
+  aadharBack             String? @map("aadhar_back")
+  aadharNo               String  @unique @map("aadhar_no")
+  panPic                 String? @map("pan_pic")
+  panNo                  String  @unique @map("pan_no")
+  verified               Boolean @default(false)
+
+  @@index([verified])
+  @@map("driver_docs_table")
+}
+
+/// Dynamic driver document submissions governed by admin document config rules.
+model DriverDocument {
+  id               String              @id @default(uuid())
+  driverId         String              @map("driver_id")
+  documentConfigId String              @map("document_config_id")
+  documentNumber   String?             @map("document_number")
+  frontImageUrl    String?             @map("front_image_url")
+  backImageUrl     String?             @map("back_image_url")
+  expiryDate       DateTime?           @map("expiry_date") @db.Date
+  status           AdminDocumentStatus @default(PENDING)
+  reviewedBy       String?             @map("reviewed_by")
+  reviewedAt       DateTime?           @map("reviewed_at")
+  rejectionReason  String?             @map("rejection_reason")
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
+
+  driver         DriverProfile             @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+  documentConfig AdminDocumentConfig       @relation(fields: [documentConfigId], references: [documentConfigId], onDelete: Restrict)
+  reviewLogs     DriverDocumentReviewLog[]
+
+  @@unique([driverId, documentConfigId], name: "driver_document_unique")
+  @@index([driverId])
+  @@index([documentConfigId])
+  @@index([status])
+  @@map("driver_documents")
+}
+
+/// Driver document review audit trail for admin verification actions and resubmissions.
+model DriverDocumentReviewLog {
+  id               String               @id @default(uuid())
+  driverDocumentId String               @map("driver_document_id")
+  oldStatus        AdminDocumentStatus? @map("old_status")
+  newStatus        AdminDocumentStatus  @map("new_status")
+  actionBy         String?              @map("action_by")
+  remarks          String?              @map("remarks")
+  createdAt        DateTime             @default(now()) @map("created_at")
+
+  driverDocument DriverDocument @relation(fields: [driverDocumentId], references: [id], onDelete: Cascade)
+
+  @@index([driverDocumentId])
+  @@index([newStatus])
+  @@map("driver_document_review_logs")
+}
+
+// ============================================================
+// STAFF / ADMIN ACCESS MODELS
+// ============================================================
+
+/// Employee profile model.
+model EmployeeProfile {
+  eid              String               @id @map("uid")
+  firstName        String               @map("first_name")
+  lastName         String?              @map("last_name")
+  profilePic       String?              @map("profile_pic")
+  dateOfBirth      DateTime             @map("date_of_birth")
+  gender           Gender
+  status           Status               @default(INACTIVE)
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @default(now()) @map("updated_at")
+  designation      String
+  verified         Boolean
+  onboardingStatus Boolean              @default(true) @map("onboarding_status")
+  permissions      EmployeePermission[]
+
+  user User? @relation(fields: [eid], references: [uid])
+
+  @@map("employee_profile_table")
+}
+
+/// Employee to permission-group mapping.
+model EmployeePermission {
+  id                String @id @default(uuid())
+  employeeId        String
+  permissionGroupId String
+
+  employee        EmployeeProfile @relation(fields: [employeeId], references: [eid])
+  permissionGroup PermissionGroup @relation(fields: [permissionGroupId], references: [permissionGroupId])
+
+  @@unique([employeeId, permissionGroupId])
+  @@map("employee_permission_table")
+}
+
+/// Permission group model.
+model PermissionGroup {
+  permissionGroupId String               @id @map("pgid")
+  groupName         String               @unique @map("group_name")
+  config            Json?                @map("config")
+  employees         EmployeePermission[]
+
+  @@map("permission_group_table")
+}
+
+/// Permission master model.
+model Permission {
+  permissionId String @id @map("pid")
+  name         String @unique
+
+  @@map("permission_table")
+}
+
+/// Merchant employee/staff profile model.
+model MerchantEmployeeProfile {
+  eid              String   @id @map("mep_id")
+  merchantId       String   @map("merchant_id")
+  firstName        String   @map("first_name")
+  lastName         String?  @map("last_name")
+  profilePic       String?  @map("profile_pic")
+  dateOfBirth      DateTime @map("date_of_birth")
+  gender           Gender
+  status           Status   @default(INACTIVE)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @default(now()) @map("updated_at")
+  designation      String
+  verified         Boolean  @default(false)
+  onboardingStatus Boolean  @default(true) @map("onboarding_status")
+
+  permissions MerchantEmployeePermission[]
+  user        User                         @relation("UserToMerchantEmployeeProfile", fields: [eid], references: [uid], onDelete: Cascade)
+  merchant    Merchant                     @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@map("merchant_employee_profile_table")
+}
+
+/// Merchant employee to permission-group mapping.
+model MerchantEmployeePermission {
+  id                String @id @default(uuid())
+  employeeId        String @map("employee_id")
+  permissionGroupId String @map("permission_group_id")
+
+  employee        MerchantEmployeeProfile @relation(fields: [employeeId], references: [eid], onDelete: Cascade)
+  permissionGroup MerchantPermissionGroup @relation(fields: [permissionGroupId], references: [permissionGroupId], onDelete: Cascade)
+
+  @@unique([employeeId, permissionGroupId])
+  @@map("merchant_employee_permission_table")
+}
+
+/// Merchant permission group (custom roles).
+model MerchantPermissionGroup {
+  permissionGroupId String @id @map("mpg_id")
+  merchantId        String @map("merchant_id")
+  groupName         String @map("group_name")
+  config            Json?  @map("config")
+
+  employees MerchantEmployeePermission[]
+  merchant  Merchant                     @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@unique([merchantId, groupName])
+  @@index([merchantId])
+  @@map("merchant_permission_group_table")
+}
+
+// ============================================================
+// VEHICLE MODELS
+// ============================================================
+
+/// Vehicle category master.
+model VehicleCategory {
+  id        String   @id @default(uuid()) @map("vcid")
+  name      String   @unique @map("name")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  superType VehicleSuperType @map("super_type")
+  isActive  Boolean          @default(true) @map("is_active")
+
+  icon       String?  @map("icon")
+  capacity   Int?     @map("capacity")
+  baseFare   Decimal? @map("base_fare")
+  perKmFare  Decimal? @map("per_km_fare")
+  perMinFare Decimal? @map("per_min_fare")
+
+  bookings Booking[]
+  vehicle  Vehicle[]
+  routes   Route[]
+
+  adminCommissionRules AdminCommissionRule[]
+
+  @@index([name])
+  @@index([isActive])
+  @@index([superType])
+  @@map("vehicle_category_table")
+}
+
+/// Driver vehicle model.
+model Vehicle {
+  vehicleId               String    @id @unique @map("vhid")
+  rcNo                    String?   @unique @map("rc_no")
+  rcPic                   String?   @map("rc_pic")
+  vehiclePlateNo          String    @unique @map("vehicle_plate_no")
+  vehicleFrontPic         String?   @map("vehicle_front_pic")
+  vehicleBackPic          String?   @map("vehicle_back_pic")
+  vehicleLeftPic          String?   @map("vehicle_left_pic")
+  vehicleRightPic         String?   @map("vehicle_right_pic")
+  vehicleRegistrationDate DateTime? @map("vehicle_registration_date")
+  verified                Boolean   @default(false)
+  isActive                Boolean   @default(true) @map("is_active")
+  merchantId              String?   @map("merchant_id")
+  isMerchantOwned         Boolean   @default(false) @map("is_merchant_owned")
+
+  fuelType         FuelTypeEnum?         @map("fuel_type")
+  registrationType RegistrationTypeEnum? @map("registration_type")
+  vehicleModel     String?               @map("vehicle_model")
+
+  vehicleCategoryId String?          @map("vehicle_category_id")
+  vehicleCategory   VehicleCategory? @relation(fields: [vehicleCategoryId], references: [id])
+
+  bookings          Booking[]
+  driverProfile     DriverProfile?
+  merchantDocuments MerchantVehicleDocument[]
+  merchant          Merchant?                 @relation(fields: [merchantId], references: [merchantId], onDelete: SetNull)
+
+  @@index([merchantId])
+  @@map("vehicle")
+}
+
+/// Merchant-owned document rule header.
+model MerchantDocumentRule {
+  ruleId            String                     @id @default(uuid()) @map("id")
+  merchantId        String                     @map("merchant_id")
+  name              String
+  targetType        MerchantDocumentTargetType @map("target_type")
+  vehicleCategoryId String?                    @map("vehicle_category_id")
+  isActive          Boolean                    @default(true) @map("is_active")
+  createdAt         DateTime                   @default(now()) @map("created_at")
+  updatedAt         DateTime                   @updatedAt @map("updated_at")
+
+  merchant         Merchant                   @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  items            MerchantDocumentRuleItem[]
+  driverDocuments  MerchantDriverDocument[]
+  vehicleDocuments MerchantVehicleDocument[]
+
+  @@index([merchantId])
+  @@index([targetType])
+  @@index([isActive])
+  @@map("merchant_document_rules")
+}
+
+/// Merchant-owned document rule items.
+model MerchantDocumentRuleItem {
+  ruleItemId             String   @id @default(uuid()) @map("id")
+  ruleId                 String   @map("rule_id")
+  documentKey            String   @map("document_key")
+  title                  String
+  isRequired             Boolean  @default(true) @map("is_required")
+  isEditable             Boolean  @default(true) @map("is_editable")
+  documentNumberRequired Boolean  @default(false) @map("document_number_required")
+  frontImageRequired     Boolean  @default(true) @map("front_image_required")
+  backImageRequired      Boolean  @default(false) @map("back_image_required")
+  expiryRequired         Boolean  @default(false) @map("expiry_required")
+  sortOrder              Int?     @map("sort_order")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  rule             MerchantDocumentRule      @relation(fields: [ruleId], references: [ruleId], onDelete: Cascade)
+  driverDocuments  MerchantDriverDocument[]
+  vehicleDocuments MerchantVehicleDocument[]
+
+  @@unique([ruleId, documentKey])
+  @@index([ruleId])
+  @@index([documentKey])
+  @@map("merchant_document_rule_items")
+}
+
+/// Merchant-owned driver document submissions.
+model MerchantDriverDocument {
+  documentId      String              @id @default(uuid()) @map("id")
+  merchantId      String              @map("merchant_id")
+  driverId        String              @map("driver_id")
+  ruleId          String              @map("rule_id")
+  ruleItemId      String              @map("rule_item_id")
+  documentNumber  String?             @map("document_number")
+  frontImageUrl   String?             @map("front_image_url")
+  backImageUrl    String?             @map("back_image_url")
+  expiryDate      DateTime?           @map("expiry_date") @db.Date
+  status          AdminDocumentStatus @default(PENDING)
+  reviewedBy      String?             @map("reviewed_by")
+  reviewedAt      DateTime?           @map("reviewed_at")
+  rejectionReason String?             @map("rejection_reason")
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+
+  merchant   Merchant                          @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  driver     DriverProfile                     @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+  rule       MerchantDocumentRule              @relation(fields: [ruleId], references: [ruleId], onDelete: Restrict)
+  ruleItem   MerchantDocumentRuleItem          @relation(fields: [ruleItemId], references: [ruleItemId], onDelete: Restrict)
+  reviewLogs MerchantDriverDocumentReviewLog[]
+
+  @@unique([driverId, ruleItemId], name: "merchant_driver_document_unique")
+  @@index([merchantId])
+  @@index([driverId])
+  @@index([ruleId])
+  @@index([ruleItemId])
+  @@index([status])
+  @@map("merchant_driver_documents")
+}
+
+/// Merchant-owned driver document review audit trail.
+model MerchantDriverDocumentReviewLog {
+  reviewLogId String               @id @default(uuid()) @map("id")
+  documentId  String               @map("document_id")
+  oldStatus   AdminDocumentStatus? @map("old_status")
+  newStatus   AdminDocumentStatus  @map("new_status")
+  actionBy    String?              @map("action_by")
+  remarks     String?              @map("remarks")
+  createdAt   DateTime             @default(now()) @map("created_at")
+
+  document MerchantDriverDocument @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+
+  @@index([documentId])
+  @@index([newStatus])
+  @@map("merchant_driver_document_review_logs")
+}
+
+/// Merchant-owned vehicle document submissions.
+model MerchantVehicleDocument {
+  documentId      String              @id @default(uuid()) @map("id")
+  merchantId      String              @map("merchant_id")
+  vehicleId       String              @map("vehicle_id")
+  ruleId          String              @map("rule_id")
+  ruleItemId      String              @map("rule_item_id")
+  documentNumber  String?             @map("document_number")
+  frontImageUrl   String?             @map("front_image_url")
+  backImageUrl    String?             @map("back_image_url")
+  expiryDate      DateTime?           @map("expiry_date") @db.Date
+  status          AdminDocumentStatus @default(PENDING)
+  reviewedBy      String?             @map("reviewed_by")
+  reviewedAt      DateTime?           @map("reviewed_at")
+  rejectionReason String?             @map("rejection_reason")
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+
+  merchant   Merchant                           @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  vehicle    Vehicle                            @relation(fields: [vehicleId], references: [vehicleId], onDelete: Cascade)
+  rule       MerchantDocumentRule               @relation(fields: [ruleId], references: [ruleId], onDelete: Restrict)
+  ruleItem   MerchantDocumentRuleItem           @relation(fields: [ruleItemId], references: [ruleItemId], onDelete: Restrict)
+  reviewLogs MerchantVehicleDocumentReviewLog[]
+
+  @@unique([vehicleId, ruleItemId], name: "merchant_vehicle_document_unique")
+  @@index([merchantId])
+  @@index([vehicleId])
+  @@index([ruleId])
+  @@index([ruleItemId])
+  @@index([status])
+  @@map("merchant_vehicle_documents")
+}
+
+/// Merchant-owned vehicle document review audit trail.
+model MerchantVehicleDocumentReviewLog {
+  reviewLogId String               @id @default(uuid()) @map("id")
+  documentId  String               @map("document_id")
+  oldStatus   AdminDocumentStatus? @map("old_status")
+  newStatus   AdminDocumentStatus  @map("new_status")
+  actionBy    String?              @map("action_by")
+  remarks     String?              @map("remarks")
+  createdAt   DateTime             @default(now()) @map("created_at")
+
+  document MerchantVehicleDocument @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+
+  @@index([documentId])
+  @@index([newStatus])
+  @@map("merchant_vehicle_document_review_logs")
+}
+
+// ============================================================
+// PRICING / TAX / ROUTE / SUBSCRIPTION MODELS
+// ============================================================
+
+/// Outstation route pricing model.
+model Route {
+  id                String @id @default(uuid())
+  pickupCityId      String
+  dropCityId        String
+  vehicleCategoryId String
+
+  oneWayFare        Decimal @db.Decimal(65, 30)
+  roundTripFare     Decimal @db.Decimal(65, 30)
+  additionalCharges Json?
+
+  pickupCity      City            @relation("PickupRoutes", fields: [pickupCityId], references: [id])
+  dropCity        City            @relation("DropRoutes", fields: [dropCityId], references: [id])
+  vehicleCategory VehicleCategory @relation(fields: [vehicleCategoryId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([pickupCityId, dropCityId, vehicleCategoryId])
+  @@map("route_table")
+}
+
+// Tax master model.
+model Tax {
+  id         String  @id @default(uuid())
+  name       String
+  percentage Decimal
+  isEnabled  Boolean @default(true)
+
+  stateId String? @map("state_id")
+  state   State?  @relation(fields: [stateId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("tax_table")
+}
+
+// ============================================================
+// BOOKING / TRIP MODELS
+// ============================================================
+
+/// Booking master model.
+model Booking {
+  bookingId         String      @id @unique @map("bkid")
+  displayId         String?     @unique @map("display_id")
+  passengerId       String?     @map("passenger_id")
+  driverId          String?     @map("driver_id")
+  status            RideStatus  @default(SEARCHING)
+  bookingType       BookingType
+  isRoundTrip       Boolean     @default(false) @map("is_round_trip")
+  vehicleCategoryId String      @map("vehicle_category_id")
+  merchantId        String?     @map("merchant_id")
+  routeId           String?     @map("route_id")
+
+  pickupLat     Decimal  @map("pickup_lat")
+  pickupLong    Decimal  @map("pickup_long")
+  dropLat       Decimal? @map("drop_lat")
+  dropLong      Decimal? @map("drop_long")
+  stateId       String?  @map("state_id")
+  pickupAddress String?  @map("pickup_address")
+  dropAddress   String?  @map("drop_address")
+
+  paymentTransactionId String?
+  paymentMethod        PaymentMethod?        @map("payment_method")
+  fare                 Decimal?              @map("fare")
+  vehicleId            String?               @map("vehicle_id")
+  paymentStatus        PaymentStatus         @default(PENDING) @map("payment_status")
+  cashCollectionStatus CashCollectionStatus? @map("cash_collection_status")
+  cashCollectedAt      DateTime?             @map("cash_collected_at")
+  cashCollectedBy      String?               @map("cash_collected_by")
+  cancellationReason   String?               @map("cancellation_reason")
+  canceledBy           CanceledBy            @default(NOT_CANCELED)
+
+  advanceAmount            Decimal?       @map("advance_amount")
+  advancePaymentMethod     PaymentMethod? @map("advance_payment_method")
+  advancePaymentStatus     PaymentStatus? @map("advance_payment_status")
+  ratingByPassenger        Int?           @map("rating_by_passenger")
+  ratingByPassengerBoolean Boolean        @default(false)
+  feedbackByPassenger      String?        @map("feedback_by_passenger")
+  ratingByDriver           Int?           @map("rating_by_driver")
+  ratingByDriverBoolean    Boolean        @default(false)
+  feedbackByDriver         String?        @map("feedback_by_driver")
+
+  actualDistance    Decimal? @map("actual_distance")
+  estimatedDistance Decimal? @map("estimated_distance")
+
+  tripSource           TripSource @default(APP) @map("trip_source")
+  discount             Decimal?   @default(0.0)
+  appliedRewardCoins   Int        @default(0) @map("applied_reward_coins")
+  rewardDiscountAmount Decimal    @default(0.0) @map("reward_discount_amount") @db.Decimal(10, 2)
+  subtotal             Decimal?   @map("sub_total")
+  finalFare            Decimal?   @map("final_fare")
+  bookingDuration      Decimal?
+
+  tipAmount       Decimal? @default(0.0) @map("tip_amount")
+  driverAllowance Decimal? @default(0.0) @map("driver_allowance")
+
+  pricingRuleId         String? @map("pricing_rule_id")
+  pricingScope          String? @map("pricing_scope")
+  pricingVersion        Int?    @map("pricing_version")
+  pricingSnapshot       Json?   @map("pricing_snapshot")
+  fareBreakdownSnapshot Json?   @map("fare_breakdown_snapshot")
+
+  taxPercentage Decimal? @map("tax_percentage")
+  taxAmount     Decimal? @map("tax_amount")
+  invoice       Invoice?
+
+  isScheduled Boolean   @default(false) @map("is_scheduled")
+  scheduledAt DateTime? @map("scheduled_at")
+  startOtp    String?   @map("start_otp")
+
+  bookedFor             BookedForType @default(SELF) @map("booked_for")
+  bookedForName         String?       @map("booked_for_name")
+  bookedForPhone        String?       @map("booked_for_phone")
+  bookedForEmail        String?       @map("booked_for_email")
+  completePickupAddress String?       @map("complete_pickup_address")
+
+  parcelStage          ParcelStage?         @map("parcel_stage")
+  deliveryFailedReason String?              @map("delivery_failed_reason")
+  cancelledAt          DateTime?            @map("cancelled_at")
+  parcelDetail         ParcelBookingDetail?
+  parcelLogs           ParcelStatusLog[]
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime? @updatedAt @map("updated_at")
+  acceptedAt  DateTime? @map("accepted_at")
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+
+  trackingToken          String?   @unique @map("tracking_token")
+  trackingTokenExpiresAt DateTime? @map("tracking_token_expires_at")
+  chatHistory            Json?     @default("[]") @map("chat_history")
+
+  pickupCityId String?
+  dropCityId   String?
+
+  pickupCity City? @relation("PickupCity", fields: [pickupCityId], references: [id])
+  dropCity   City? @relation("DropCity", fields: [dropCityId], references: [id])
+
+  promoCodeId String?    @map("promo_code_id")
+  promoCode   PromoCode? @relation(fields: [promoCodeId], references: [id])
+
+  passenger          PassengerProfile?   @relation("PassengerBookings", fields: [passengerId], references: [passengerId])
+  driver             DriverProfile?      @relation("DriverBookings", fields: [driverId], references: [driverId])
+  merchant           Merchant?           @relation(fields: [merchantId], references: [merchantId], onDelete: SetNull)
+  vehicle            Vehicle?            @relation(fields: [vehicleId], references: [vehicleId])
+  vehicleCategory    VehicleCategory?    @relation(fields: [vehicleCategoryId], references: [id])
+  requests           BookingRequest[]
+  walletTransaction  WalletTransaction?
+  rewardTransactions RewardTransaction[]
+
+  rideShares      RideShare[]
+  emergencyAlerts EmergencyAlert[]
+  adminPromoUsage AdminPromoUsage?
+
+  airportRideDetail          AirportRideDetail?
+  airportRideLogs            AirportRideStatusLog[]
+  rentalRideDetail           RentalRideDetail?
+  rentalRideLogs             RentalRideStatusLog[]
+  outstationRideDetail       OutstationRideDetail?
+  outstationRideLogs         OutstationRideStatusLog[]
+  intercityRoute             IntercityRoute?            @relation(fields: [routeId], references: [id], onDelete: SetNull)
+  reviews                    Review[]
+  paymentGatewayTransactions PaymentTransaction[]
+
+  statusLogs BookingStatusLog[]
+  stops      BookingStop[]
+  callLogs   CallLog[]
+
+  @@index([passengerId])
+  @@index([driverId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([merchantId])
+  @@index([trackingToken])
+  @@index([routeId])
+  @@index([pickupCityId])
+  @@index([dropCityId])
+  @@index([isScheduled, scheduledAt])
+  @@index([driverId, status])
+  @@index([passengerId, status])
+  @@index([stateId, bookingType])
+  @@index([bookedFor])
+  @@index([cashCollectionStatus])
+  @@map("booking_table")
+}
+
+/// Booking request broadcast model.
+model BookingRequest {
+  id        String        @id @default(uuid())
+  bookingId String        @map("booking_id")
+  driverId  String        @map("driver_id")
+  status    RequestStatus @default(SENT)
+  createdAt DateTime      @default(now())
+
+  booking Booking       @relation(fields: [bookingId], references: [bookingId])
+  driver  DriverProfile @relation(fields: [driverId], references: [driverId])
+
+  @@unique([bookingId, driverId])
+  @@index([bookingId])
+  @@index([driverId])
+  @@index([status])
+  @@map("booking_requests")
+}
+
+enum StopStatus {
+  PENDING
+  ARRIVED
+  COMPLETED
+  SKIPPED
+}
+
+/// Intermediate stop in a booking (e.g. multi-stop local ride).
+model BookingStop {
+  id          String     @id @default(uuid()) @map("id")
+  bookingId   String     @map("booking_id")
+  stopOrder   Int        @map("stop_order")
+  address     String     @map("address")
+  latitude    Decimal    @map("latitude") @db.Decimal(10, 8)
+  longitude   Decimal    @map("longitude") @db.Decimal(11, 8)
+  status      StopStatus @default(PENDING) @map("status")
+  arrivedAt   DateTime?  @map("arrived_at")
+  completedAt DateTime?  @map("completed_at")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@unique([bookingId, stopOrder])
+  @@index([bookingId])
+  @@index([status])
+  @@map("booking_stops")
+}
+
+model BookingStatusLog {
+  id          String   @id @default(uuid())
+  bookingId   String   @map("booking_id")
+  status      String
+  title       String
+  description String?
+  source      String   @default("SYSTEM")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@map("booking_status_logs")
+}
+
+// parcel specific booking details
+
+model ParcelBookingDetail {
+  id        String @id @default(uuid())
+  bookingId String @unique @map("booking_id")
+
+  senderName    String  @map("sender_name")
+  senderPhone   String  @map("sender_phone")
+  receiverName  String? @map("receiver_name")
+  receiverPhone String? @map("receiver_phone")
+
+  pickupHouseNo String? @map("pickup_house_no")
+  dropHouseNo   String? @map("drop_house_no")
+
+  useMyContact Boolean @default(false) @map("use_my_contact")
+
+  parcelCategory   ParcelCategory @default(SMALL_PACKAGE) @map("parcel_category")
+  parcelWeightText String?        @map("parcel_weight_text")
+  actualWeight     Decimal?       @map("actual_weight")
+
+  parcelInstruction String?  @map("parcel_instruction")
+  parcelValue       Decimal? @default(0.0) @map("parcel_value")
+  isFragile         Boolean  @default(false) @map("is_fragile")
+
+  payAt       PayAtType @default(PICKUP) @map("pay_at")
+  pickupOtp   String?   @map("pickup_otp")
+  deliveryOtp String?   @map("delivery_otp")
+
+  proofImage      String? @map("proof_image")
+  proofNote       String? @map("proof_note")
+  pricingSnapshot Json?   @map("pricing_snapshot")
+
+  currentStage ParcelStage @default(BOOKED) @map("current_stage")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([currentStage])
+  @@index([senderPhone])
+  @@index([receiverPhone])
+  @@map("parcel_booking_details")
+}
+
+model ParcelStatusLog {
+  id            String      @id @default(uuid())
+  bookingId     String      @map("booking_id")
+  status        ParcelStage @map("status")
+  note          String?
+  updatedByType String      @map("updated_by_type")
+  updatedById   String?     @map("updated_by_id")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("parcel_status_logs")
+}
+
+// ================= Airport specify models ===================
+
+//
+
+enum AirportStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Airport {
+  id        String  @id @default(uuid())
+  name      String
+  code      String  @unique
+  city      String
+  state     String?
+  country   String  @default("India")
+  address   String?
+  latitude  Decimal @db.Decimal(10, 7)
+  longitude Decimal @db.Decimal(10, 7)
+
+  isActive Boolean       @default(true) @map("is_active")
+  status   AirportStatus @default(ACTIVE)
+
+  createdBy String? @map("created_by")
+  updatedBy String? @map("updated_by")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  terminals          AirportTerminal[]
+  airportRideDetails AirportRideDetail[]
+
+  @@index([name])
+  @@index([city])
+  @@index([state])
+  @@index([country])
+  @@index([status])
+  @@index([isActive])
+  @@map("airport_master")
+}
+
+model AirportTerminal {
+  id          String  @id @default(uuid())
+  airportId   String  @map("airport_id")
+  name        String
+  code        String?
+  description String?
+
+  isActive Boolean       @default(true) @map("is_active")
+  status   AirportStatus @default(ACTIVE)
+
+  createdBy String? @map("created_by")
+  updatedBy String? @map("updated_by")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  airport            Airport             @relation(fields: [airportId], references: [id], onDelete: Cascade)
+  airportRideDetails AirportRideDetail[]
+
+  @@unique([airportId, name])
+  @@index([airportId])
+  @@index([status])
+  @@index([isActive])
+  @@map("airport_terminal_master")
+}
+
+model AirportRideDetail {
+  id        String @id @default(uuid())
+  bookingId String @unique @map("booking_id")
+
+  tripType AirportTripType @map("trip_type")
+
+  airportId   String? @map("airport_id")
+  airportName String? @map("airport_name")
+
+  terminalId   String? @map("terminal_id")
+  terminal     String? @map("terminal")
+  flightNumber String? @map("flight_number")
+
+  scheduledDate   DateTime @map("scheduled_date")
+  isScheduledRide Boolean  @default(true)
+
+  tipAmount Decimal @default(0.0)
+
+  currentStage AirportRideStage @default(BOOKED)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  booking         Booking          @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+  airport         Airport?         @relation(fields: [airportId], references: [id])
+  airportTerminal AirportTerminal? @relation(fields: [terminalId], references: [id])
+
+  @@index([bookingId])
+  @@index([tripType])
+  @@index([scheduledDate])
+  @@index([currentStage])
+  @@index([airportId])
+  @@index([terminalId])
+  @@map("airport_ride_details")
+}
+
+model AirportRideStatusLog {
+  id        String @id @default(uuid())
+  bookingId String
+
+  status AirportRideStage
+  note   String?
+
+  updatedByType String
+  updatedById   String?
+
+  createdAt DateTime @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+}
+
+// rental specific booking details
+model RentalRideDetail {
+  id        String @id @default(uuid())
+  bookingId String @unique @map("booking_id")
+
+  packageName  String? @map("package_name")
+  packageHours Int     @map("package_hours")
+  packageKms   Int     @map("package_kms")
+
+  scheduledDate   DateTime? @map("scheduled_date")
+  isScheduledRide Boolean   @default(false) @map("is_scheduled_ride")
+
+  packageFare        Decimal @default(0.0) @map("package_fare")
+  extraKmCharge      Decimal @default(0.0) @map("extra_km_charge")
+  extraMinuteCharge  Decimal @default(0.0) @map("extra_minute_charge")
+  packageDescription String? @map("package_description")
+  routeSummary       String? @map("route_summary")
+
+  currentStage RentalRideStage @default(BOOKED) @map("current_stage")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([scheduledDate])
+  @@index([currentStage])
+  @@map("rental_ride_details")
+}
+
+model RentalRideStatusLog {
+  id        String @id @default(uuid())
+  bookingId String @map("booking_id")
+
+  status RentalRideStage
+  note   String?
+
+  updatedByType String  @map("updated_by_type")
+  updatedById   String? @map("updated_by_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("rental_ride_status_logs")
+}
+
+model OutstationRideDetail {
+  id        String @id @default(uuid())
+  bookingId String @unique @map("booking_id")
+
+  tripMode OutstationTripMode @map("trip_mode")
+
+  originCityName      String?  @map("origin_city_name")
+  destinationCityName String?  @map("destination_city_name")
+  departureDate       DateTime @map("departure_date")
+
+  estimatedDistanceKm Decimal @default(0.0) @map("estimated_distance_km")
+  baseFare            Decimal @default(0.0) @map("base_fare")
+  nightCharge         Decimal @default(0.0) @map("night_charge")
+
+  routeSummary String? @map("route_summary")
+  routeId      String? @map("route_id")
+  serviceNotes String? @map("service_notes")
+
+  isPaused        Boolean              @default(false) @map("is_paused")
+  pausedAt        DateTime?            @map("paused_at")
+  pausedReason    String?              @map("paused_reason")
+  pausedFromStage OutstationRideStage? @map("paused_from_stage")
+
+  currentStage OutstationRideStage @default(BOOKED) @map("current_stage")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([tripMode])
+  @@index([departureDate])
+  @@index([currentStage])
+  @@map("outstation_ride_details")
+}
+
+model OutstationRideStatusLog {
+  id        String @id @default(uuid())
+  bookingId String @map("booking_id")
+
+  status OutstationRideStage
+  note   String?
+
+  updatedByType String  @map("updated_by_type")
+  updatedById   String? @map("updated_by_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("outstation_ride_status_logs")
+}
+
+/// Invoice model.
+model Invoice {
+  id            String @id @default(uuid())
+  invoiceNumber String @unique @map("invoice_number")
+
+  bookingId   String @unique @map("booking_id")
+  passengerId String @map("passenger_id")
+  driverId    String @map("driver_id")
+
+  passengerName String @map("passenger_name")
+  driverName    String @map("driver_name")
+
+  pickupAddress String
+  dropAddress   String?
+  completedAt   DateTime
+
+  baseFare      Decimal
+  discount      Decimal
+  subTotal      Decimal
+  taxPercentage Decimal
+  taxAmount     Decimal
+  finalFare     Decimal
+
+  paymentMethod PaymentMethod?
+  status        InvoiceStatus  @default(ISSUED)
+  issuedAt      DateTime       @default(now())
+
+  booking   Booking          @relation(fields: [bookingId], references: [bookingId])
+  passenger PassengerProfile @relation(fields: [passengerId], references: [passengerId])
+  driver    DriverProfile    @relation(fields: [driverId], references: [driverId])
+
+  @@index([passengerId])
+  @@index([driverId])
+  @@index([bookingId])
+  @@index([issuedAt])
+  @@map("invoice_table")
+}
+
+/// Ride share history model.
+model RideShare {
+  id           String        @id @default(uuid())
+  bookingId    String        @map("booking_id")
+  userId       String        @map("user_id")
+  shareType    ShareRideType @map("share_type")
+  sharedTo     String?       @map("shared_to")
+  trackingLink String?       @map("tracking_link")
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([userId])
+  @@map("ride_share_table")
+}
+
+/// Emergency alert model.
+model EmergencyAlert {
+  id         String             @id @default(uuid())
+  bookingId  String?            @map("booking_id")
+  userId     String             @map("user_id")
+  alertType  EmergencyAlertType @map("alert_type")
+  latitude   Decimal?           @map("latitude")
+  longitude  Decimal?           @map("longitude")
+  note       String?
+  callStatus String?            @map("call_status")
+  createdAt  DateTime           @default(now()) @map("created_at")
+
+  booking Booking? @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([userId])
+  @@map("emergency_alert_table")
+}
+
+// ============================================================
+// PROMO / REFERRAL MODELS
+// ============================================================
+
+/// Promo code master model.
+model PromoCode {
+  id                String             @id @default(uuid())
+  merchantId        String             @map("merchant_id")
+  code              String
+  title             String?
+  serviceTypeId     String?            @map("service_type_id")
+  applicableTo      String?            @map("applicable_to")
+  discountType      PromoDiscountType  @default(FIXED) @map("discount_type")
+  discountValue     Decimal            @default(0.0) @map("discount_value")
+  maxDiscountAmount Decimal?           @map("max_discount_amount")
+  minOrderValue     Decimal?           @map("min_order_value")
+  usageLimit        Int?               @map("usage_limit")
+  maxUsagePerUser   Int?               @map("max_usage_per_user")
+  locationScope     PromoLocationScope @default(GLOBAL) @map("location_scope")
+
+  expiryDate DateTime @map("expiry_date")
+  isEnabled  Boolean  @default(true) @map("is_enabled")
+
+  stateId String? @map("state_id")
+  cityId  String? @map("city_id")
+
+  serviceType ServiceTypeMaster? @relation(fields: [serviceTypeId], references: [id])
+  merchant    Merchant           @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  state       State?             @relation("PromoCodeState", fields: [stateId], references: [id])
+  city        City?              @relation("PromoCodeCity", fields: [cityId], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  bookings Booking[]
+
+  rules AdminRule[]
+
+  usages AdminPromoUsage[]
+
+  @@unique([merchantId, code])
+  @@index([serviceTypeId])
+  @@index([merchantId])
+  @@index([code])
+  @@index([isEnabled])
+  @@index([locationScope])
+  @@index([stateId])
+  @@index([cityId])
+  @@map("promo_codes")
+}
+
+enum RuleType {
+  PROMO
+  SURGE
+  COMMISSION
+  PRICING
+}
+
+model AdminRule {
+  id          String   @id @default(uuid())
+  name        String
+  ruleType    RuleType @map("rule_type")
+  promoCodeId String?  @map("promo_code_id")
+
+  conditions Json
+  actions    Json
+
+  priority Int     @default(1)
+  isActive Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  promoCode PromoCode? @relation(fields: [promoCodeId], references: [id])
+
+  @@index([ruleType])
+  @@index([promoCodeId])
+  @@index([isActive])
+  @@index([priority])
+  @@map("admin_rules")
+}
+
+/// Referral settings master.
+model ReferralSetting {
+  id                Int     @id @default(1)
+  promoCodeBaseName String  @default("REF-") @map("promo_code_base_name")
+  minInvoiceValue   Decimal @default(100.0) @map("min_invoice_value")
+
+  promoDiscountAmount    Decimal     @map("promo_discount_amount")
+  promoMaxDiscountAmount Decimal     @map("promo_max_discount_amount")
+  promoExpiryDays        Int         @map("promo_expiry_days")
+  promoBookingType       BookingType @default(NORMAL) @map("promo_booking_type")
+
+  maxReferralsPerUser Int      @default(5) @map("max_referrals_per_user")
+  isEnabled           Boolean  @default(true) @map("is_enabled")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@map("referral_settings")
+}
+
+model AdminReferralConfig {
+  id                    String              @id @default(uuid())
+  merchantId            String              @map("merchant_id")
+  referralType          ReferralProgramType @map("referral_type")
+  referrerBonusCoins    Int                 @default(0) @map("referrer_bonus_coins")
+  refereeBonusCoins     Int                 @default(0) @map("referee_bonus_coins")
+  minRidesForActivation Int                 @default(1) @map("min_rides_for_activation")
+  maxReferralsPerUser   Int?                @map("max_referrals_per_user")
+  isEnabled             Boolean             @default(true) @map("is_enabled")
+  createdAt             DateTime            @default(now()) @map("created_at")
+  updatedAt             DateTime            @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@unique([merchantId, referralType])
+  @@index([merchantId])
+  @@index([isEnabled])
+  @@map("admin_referral_configs")
+}
+
+/// Referral link tracking.
+model Referral {
+  id                    String               @id @default(uuid())
+  merchantId            String               @map("merchant_id")
+  referrerUserId        String               @map("invitor_id")
+  refereeUserId         String               @map("invitee_id")
+  referralCodeUsed      String?              @map("referral_code_used")
+  referralType          ReferralProgramType  @default(RIDER) @map("referral_type")
+  rewardStatus          ReferralRewardStatus @default(PENDING) @map("reward_status")
+  referrerBonusCoins    Int                  @default(0) @map("referrer_bonus_coins")
+  refereeBonusCoins     Int                  @default(0) @map("referee_bonus_coins")
+  minRidesForActivation Int                  @default(1) @map("min_rides_for_activation")
+  maxReferralsPerUser   Int?                 @map("max_referrals_per_user")
+  completedRidesCount   Int                  @default(0) @map("completed_rides_count")
+  isReferrerRewardGiven Boolean              @default(false) @map("is_referrer_reward_given")
+  isRefereeRewardGiven  Boolean              @default(false) @map("is_referee_reward_given")
+  rewardedAt            DateTime?            @map("rewarded_at")
+  createdAt             DateTime             @default(now()) @map("created_at")
+  updatedAt             DateTime             @updatedAt @map("updated_at")
+
+  referrer User     @relation("ReferralReferrer", fields: [referrerUserId], references: [uid], onDelete: Cascade)
+  referee  User     @relation("ReferralReferee", fields: [refereeUserId], references: [uid], onDelete: Cascade)
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@unique([merchantId, refereeUserId])
+  @@index([merchantId])
+  @@index([referrerUserId])
+  @@index([refereeUserId])
+  @@index([referralType])
+  @@index([rewardStatus])
+  @@index([referralCodeUsed])
+  @@map("referrals")
+}
+
+model RewardSetting {
+  id                         String   @id @default(uuid())
+  merchantId                 String   @map("merchant_id")
+  coinsPerRupee              Int      @default(100) @map("coins_per_rupee")
+  maxCoinsPerApply           Int      @default(0) @map("max_coins_per_apply")
+  maxCoinsPerDay             Int?     @map("max_coins_per_day")
+  maxDiscountPercentPerApply Decimal? @map("max_discount_percent_per_apply") @db.Decimal(5, 2)
+  isRedemptionEnabled        Boolean  @default(true) @map("is_redemption_enabled")
+  createdAt                  DateTime @default(now()) @map("created_at")
+  updatedAt                  DateTime @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@unique([merchantId])
+  @@index([merchantId])
+  @@map("reward_settings")
+}
+
+model AdminMilestoneRule {
+  id         String           @id @default(uuid())
+  merchantId String           @map("merchant_id")
+  name       String           @default("Milestone Rule") @map("name")
+  ownerType  RewardOwnerType  @map("owner_type")
+  metricType RewardMetricType @map("metric_type")
+  threshold  Int              @map("threshold")
+  coins      Int              @default(0) @map("coins")
+  duration   Int              @default(0) @map("duration")
+  isActive   Boolean          @default(true) @map("is_active")
+  createdAt  DateTime         @default(now()) @map("created_at")
+  updatedAt  DateTime         @updatedAt @map("updated_at")
+
+  achievements MilestoneAchievement[]
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([ownerType, metricType, isActive])
+  @@map("admin_milestone_rules")
+}
+
+model MilestoneAchievement {
+  id               String   @id @default(uuid())
+  milestoneRuleId  String   @map("milestone_rule_id")
+  userId           String   @map("user_id")
+  progressSnapshot Int      @default(0) @map("progress_snapshot")
+  awardedAt        DateTime @default(now()) @map("awarded_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  milestoneRule AdminMilestoneRule @relation(fields: [milestoneRuleId], references: [id], onDelete: Cascade)
+  user          User               @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@unique([milestoneRuleId, userId])
+  @@index([userId])
+  @@map("milestone_achievements")
+}
+
+model Coupon {
+  id            String    @id @default(uuid())
+  merchantId    String    @map("merchant_id")
+  couponCode    String    @unique @map("coupon_code")
+  title         String
+  description   String?
+  discountValue Decimal   @default(0.0) @map("discount_value")
+  passengerId   String    @map("passenger_id")
+  expiryDate    DateTime  @map("expiry_date")
+  isUsed        Boolean   @default(false) @map("is_used")
+  usedAt        DateTime? @map("used_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  merchant  Merchant         @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  passenger PassengerProfile @relation(fields: [passengerId], references: [passengerId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([passengerId])
+  @@index([couponCode])
+  @@map("coupons")
+}
+
+// ============================================================
+// WALLET / PAYMENT MODELS
+// ============================================================
+
+/// Wallet master model.
+model Wallet {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  balance   Decimal  @default(0.0) @map("balance")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user         User                @relation(fields: [userId], references: [uid])
+  transactions WalletTransaction[]
+
+  @@index([userId])
+  @@map("wallets")
+}
+
+/// Wallet transaction model.
+model WalletTransaction {
+  id            String               @id @default(uuid())
+  walletId      String               @map("wallet_id")
+  amount        Decimal
+  type          TransactionType
+  status        TransactionStatus    @default(COMPLETED)
+  description   String?
+  referenceType WalletReferenceType? @map("reference_type")
+  referenceId   String?              @map("reference_id")
+  createdAt     DateTime             @default(now()) @map("created_at")
+  cfOrderId     String?
+  cfPaymentId   String?
+
+  bookingId String?  @unique @map("booking_id")
+  booking   Booking? @relation(fields: [bookingId], references: [bookingId])
+
+  wallet Wallet @relation(fields: [walletId], references: [id])
+
+  @@index([walletId])
+  @@index([bookingId])
+  @@index([cfOrderId])
+  @@index([referenceType, referenceId])
+  @@map("wallet_transactions")
+}
+
+/// Saved payment method model.
+model SavedPaymentMethod {
+  id                String           @id @default(uuid())
+  userId            String           @map("user_id")
+  merchantId        String?          @map("merchant_id")
+  gatewayCode       String?          @map("gateway_code")
+  gatewayCustomerId String?          @map("gateway_customer_id")
+  gatewayTokenId    String?          @map("gateway_token_id")
+  type              SavedPaymentType
+  holderName        String?          @map("holder_name")
+  cardBrand         String?          @map("card_brand")
+  cardLast4         String?          @map("card_last4")
+  expiryMonth       Int?             @map("expiry_month")
+  expiryYear        Int?             @map("expiry_year")
+  upiId             String?          @map("upi_id")
+  nickname          String?          @map("nickname")
+  isDefault         Boolean          @default(false) @map("is_default")
+  isActive          Boolean          @default(true) @map("is_active")
+  metadata          Json?            @map("metadata")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [uid], onDelete: Cascade)
+  merchant Merchant? @relation(fields: [merchantId], references: [merchantId], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([merchantId])
+  @@index([gatewayCode])
+  @@index([type])
+  @@map("saved_payment_method_table")
+}
+
+// ============================================================
+// USER SETTINGS / REWARDS / NOTIFICATION HISTORY
+// ============================================================
+
+/// User app settings model.
+model UserSetting {
+  id     String @id @default(uuid())
+  userId String @unique @map("user_id")
+
+  pushNotifications        Boolean @default(true) @map("push_notifications")
+  rideStatusAlerts         Boolean @default(true) @map("ride_status_alerts")
+  promotionalNotifications Boolean @default(true) @map("promotional_notifications")
+
+  darkMode Boolean     @default(false) @map("dark_mode")
+  language AppLanguage @default(ENGLISH)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@map("user_setting_table")
+}
+
+/// Reward transaction model.
+model RewardTransaction {
+  id               String                  @id @default(uuid())
+  userId           String                  @map("user_id")
+  type             RewardTransactionType   @map("type")
+  coins            Int                     @map("coins")
+  sourceType       RewardSourceType        @default(MANUAL) @map("source_type")
+  referenceId      String?                 @map("reference_id")
+  bookingId        String?                 @map("booking_id")
+  balanceAfterTx   Int?                    @map("balance_after_tx")
+  redemptionStatus RewardRedemptionStatus? @map("redemption_status")
+  description      String?                 @map("description")
+  createdAt        DateTime                @default(now()) @map("created_at")
+
+  booking Booking? @relation(fields: [bookingId], references: [bookingId], onDelete: SetNull)
+  user    User     @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([type])
+  @@index([sourceType, referenceId])
+  @@index([bookingId])
+  @@map("reward_transaction_table")
+}
+
+/// Legacy notification history model.
+model NotificationHistory {
+  id String @id @default(uuid())
+
+  userId   String @map("user_id")
+  userRole Role   @map("user_role")
+
+  title String
+  body  String
+  data  Json?
+
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, userRole])
+  @@map("notification_history_table")
+}
+
+// ============================================================
+// ADMIN DOCUMENT MODULE
+// ============================================================
+
+/// Dynamic document master config for driver, vehicle and passenger documents.
+model AdminDocumentConfig {
+  documentConfigId       String                            @id @default(uuid()) @map("id")
+  name                   String
+  key                    String                            @unique
+  targetType             AdminDocumentTargetType           @map("target_type")
+  isRequired             Boolean                           @default(true) @map("is_required")
+  documentNumberRequired Boolean                           @default(false) @map("document_number_required")
+  frontImageRequired     Boolean                           @default(true) @map("front_image_required")
+  backImageRequired      Boolean                           @default(false) @map("back_image_required")
+  isEditableByEntity     Boolean                           @default(true) @map("is_editable_by_entity")
+  isActive               Boolean                           @default(true) @map("is_active")
+  expiryRequired         Boolean                           @default(false) @map("expiry_required")
+  expiryAlertBeforeDays  Int?                              @map("expiry_alert_before_days")
+  verificationType       AdminDocumentVerificationType     @default(MANUAL) @map("verification_type")
+  allowedFileTypes       Json?                             @map("allowed_file_types")
+  maxFileSizeMb          Int?                              @map("max_file_size_mb")
+  sortOrder              Int?                              @map("sort_order")
+  createdAt              DateTime                          @default(now()) @map("created_at")
+  updatedAt              DateTime                          @updatedAt @map("updated_at")
+  driverDocuments        DriverDocument[]
+  vehicleDocuments       DriverVehicleComplianceDocument[]
+
+  @@index([targetType])
+  @@index([isActive])
+  @@map("admin_document_configs")
+}
+
+// ============================================================
+// ADMIN NOTIFICATION MODULE
+// ============================================================
+
+/// Admin-created notification campaign with audience and scheduling.
+model AdminNotificationCampaign {
+  notificationCampaignId String                          @id @default(uuid()) @map("id")
+  title                  String
+  message                String
+  imageUrl               String?                         @map("image_url")
+  channel                AdminNotificationChannel
+  audienceType           AdminNotificationAudienceType   @map("audience_type")
+  targetFilter           Json?                           @map("target_filter")
+  status                 AdminNotificationCampaignStatus @default(DRAFT)
+  scheduledAt            DateTime?                       @map("scheduled_at")
+  sentAt                 DateTime?                       @map("sent_at")
+  createdBy              String?                         @map("created_by")
+  type                   String                          @default("SYSTEM")
+  createdAt              DateTime                        @default(now()) @map("created_at")
+  updatedAt              DateTime                        @updatedAt @map("updated_at")
+
+  recipients AdminNotificationRecipient[]
+
+  @@index([status])
+  @@index([audienceType])
+  @@index([channel])
+  @@map("admin_notification_campaigns")
+}
+
+/// Delivery tracking per notification recipient.
+model AdminNotificationRecipient {
+  notificationRecipientId String                           @id @default(uuid()) @map("id")
+  campaignId              String                           @map("campaign_id")
+  userId                  String                           @map("user_id")
+  userRole                Role                             @map("user_role")
+  status                  AdminNotificationRecipientStatus @default(QUEUED)
+  failureReason           String?                          @map("failure_reason")
+  sentAt                  DateTime?                        @map("sent_at")
+  readAt                  DateTime?                        @map("read_at")
+
+  campaign AdminNotificationCampaign @relation(fields: [campaignId], references: [notificationCampaignId])
+
+  @@index([campaignId])
+  @@index([userId, userRole])
+  @@index([status])
+  @@map("admin_notification_recipients")
+}
+
+// ============================================================
+// ADMIN GEO FENCE / ZONE MODULE
+// ============================================================
+
+/// Geo-fence zone master for operational, restricted and surge zones.
+model AdminGeoFenceZone {
+  id          String                                  @id @default(uuid())
+  merchantId  String                                  @map("merchant_id")
+  name        String
+  type        AdminGeoFenceType                       @default(OPERATIONAL)
+  coordinates Json
+  boundary    Unsupported("geometry(Polygon, 4326)")?
+  isActive    Boolean                                 @default(true) @map("is_active")
+  notes       String?
+  createdAt   DateTime                                @default(now()) @map("created_at")
+  updatedAt   DateTime                                @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([boundary], name: "admin_geofence_boundary_idx", type: Gist)
+  @@index([type])
+  @@index([isActive])
+  @@map("admin_geo_fence_zones")
+}
+
+// ============================================================
+// ADMIN PROMO / COMMISSION / SURCHARGE MODULE
+// ============================================================
+
+/// Promo usage analytics model.
+model AdminPromoUsage {
+  id             String   @id @default(uuid())
+  promoCodeId    String   @map("promo_code_id")
+  passengerId    String   @map("passenger_id")
+  bookingId      String?  @unique @map("booking_id")
+  discountAmount Decimal  @map("discount_amount")
+  usedAt         DateTime @default(now()) @map("used_at")
+
+  promoCode PromoCode        @relation(fields: [promoCodeId], references: [id])
+  passenger PassengerProfile @relation(fields: [passengerId], references: [passengerId])
+  booking   Booking?         @relation(fields: [bookingId], references: [bookingId])
+
+  @@index([promoCodeId])
+  @@index([passengerId])
+  @@map("admin_promo_usages")
+}
+
+/// Commission rules for city, driver and vehicle-category overrides.
+model AdminCommissionRule {
+  id                String    @id @default(uuid())
+  name              String
+  commissionPercent Decimal   @map("commission_percent")
+  cityId            String?   @map("city_id")
+  vehicleCategoryId String?   @map("vehicle_category_id")
+  driverId          String?   @map("driver_id")
+  isActive          Boolean   @default(true) @map("is_active")
+  effectiveFrom     DateTime? @map("effective_from")
+  effectiveTo       DateTime? @map("effective_to")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  city            City?            @relation(fields: [cityId], references: [id])
+  vehicleCategory VehicleCategory? @relation(fields: [vehicleCategoryId], references: [id])
+  driver          DriverProfile?   @relation(fields: [driverId], references: [driverId])
+
+  @@index([cityId])
+  @@index([vehicleCategoryId])
+  @@index([driverId])
+  @@index([isActive])
+  @@map("admin_commission_rules")
+}
+
+/// Dynamic surcharge rules like peak, night, airport and holiday charges.
+model AdminSurchargeRule {
+  id          String             @id @default(uuid())
+  name        String
+  type        AdminSurchargeType
+  amount      Decimal
+  cityId      String?            @map("city_id")
+  description String?
+  isActive    Boolean            @default(true) @map("is_active")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  city City? @relation(fields: [cityId], references: [id])
+
+  @@index([cityId])
+  @@index([isActive])
+  @@map("admin_surcharge_rules")
+}
+
+// ============================================================
+// ADMIN SETTINGS / CMS / CONTENT MODULE
+// ============================================================
+
+/// Dynamic platform settings model for DB-driven configuration.
+model AdminPlatformSetting {
+  key         String            @id
+  group       AdminSettingGroup
+  value       Json
+  description String?
+  isActive    Boolean           @default(true) @map("is_active")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  @@index([group])
+  @@map("admin_platform_settings")
+}
+
+/// Per-admin access mapping for platform settings.
+model AdminPlatformSettingAccess {
+  platformSettingAccessId String   @id @default(uuid()) @map("id")
+  adminId                 String   @unique @map("admin_id")
+  allowedGroups           String[] @default([]) @map("allowed_groups")
+  allowedKeys             String[] @default([]) @map("allowed_keys")
+  canRead                 Boolean  @default(true) @map("can_read")
+  canUpdate               Boolean  @default(false) @map("can_update")
+  canDelete               Boolean  @default(false) @map("can_delete")
+  grantedBy               String?  @map("granted_by")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  @@index([adminId])
+  @@map("admin_platform_setting_accesses")
+}
+
+/// Admin-managed banners model.
+model AdminBanner {
+  id          String          @id @default(uuid())
+  merchantId  String          @map("merchant_id")
+  title       String
+  imageUrl    String          @map("image_url")
+  appTarget   BannerAppTarget @default(USER) @map("app_target")
+  position    String
+  redirectUrl String?         @map("redirect_url")
+  isActive    Boolean         @default(true) @map("is_active")
+  sortOrder   Int?            @map("sort_order")
+  startsAt    DateTime?       @map("starts_at")
+  endsAt      DateTime?       @map("ends_at")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([appTarget])
+  @@index([position])
+  @@index([isActive])
+  @@map("admin_banners")
+}
+
+/// CMS page model for privacy, terms, about us and other static pages.
+model AdminInfoPage {
+  id          String   @id @default(uuid())
+  title       String
+  slug        String   @unique
+  content     String
+  isPublished Boolean  @default(true) @map("is_published")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([slug])
+  @@index([isPublished])
+  @@map("admin_info_pages")
+}
+
+/// Merchant-owned CMS page model for merchant-specific static pages.
+model MerchantInfoPage {
+  id          String   @id @default(uuid())
+  merchantId  String   @map("merchant_id")
+  title       String
+  slug        String
+  content     String
+  isPublished Boolean  @default(true) @map("is_published")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@unique([merchantId, slug])
+  @@index([merchantId])
+  @@index([slug])
+  @@index([isPublished])
+  @@map("merchant_info_pages")
+}
+
+/// Communication template model for email and sms content.
+model AdminCommunicationTemplate {
+  id        String               @id @default(uuid())
+  name      String
+  key       String               @unique
+  channel   AdminTemplateChannel
+  subject   String?
+  body      String
+  variables Json?
+  isActive  Boolean              @default(true) @map("is_active")
+  createdAt DateTime             @default(now()) @map("created_at")
+  updatedAt DateTime             @updatedAt @map("updated_at")
+
+  @@index([channel])
+  @@index([isActive])
+  @@map("admin_communication_templates")
+}
+
+/// Country directory master for admin-managed countries.
+model CountryDirectory {
+  countryId         String   @id @default(uuid()) @map("cid")
+  name              String   @unique
+  code              String   @unique
+  language          String
+  currencyCode      String   @map("currency_code")
+  currencySymbol    String   @map("currency_symbol")
+  countryCodeNumber String?  @map("country_code_number")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  marketCountries MarketCountry[]
+  pricingRules    PricingRule[]
+
+  @@index([name])
+  @@index([code])
+  @@index([language])
+  @@index([isActive])
+  @@map("country_directory")
+}
+
+/// Operational market countries configured from country directory.
+model MarketCountry {
+  id                 String   @id @default(uuid())
+  countryDirectoryId String   @unique @map("country_directory_id")
+  languageKey        String[] @default([]) @map("language_key")
+  isActive           Boolean  @default(true) @map("is_active")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  countryDirectory CountryDirectory @relation(fields: [countryDirectoryId], references: [countryId])
+
+  @@index([countryDirectoryId])
+  @@index([isActive])
+  @@map("market_country")
+}
+
+/// Supported language master for admin-managed language directory.
+model LanguageDirectory {
+  languageId String   @id @default(uuid()) @map("lid")
+  name       String   @unique
+  key        String   @unique
+  code       String   @unique
+  nativeName String?  @map("native_name")
+  isDefault  Boolean  @default(false) @map("is_default")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  driverSettings DriverSetting[]
+
+  @@index([name])
+  @@index([key])
+  @@index([code])
+  @@index([isDefault])
+  @@index([isActive])
+  @@map("language_directory")
+}
+
+/// Generic admin audit log for maintainability and change history.
+model AdminAuditLog {
+  id          String  @id @default(uuid())
+  adminId     String  @map("admin_id")
+  module      String
+  action      String
+  status      String  @default("SUCCESS")
+  description String?
+  ipAddress   String? @map("ip_address")
+
+  entityId  String?  @map("entity_id")
+  oldValue  Json?    @map("old_value")
+  newValue  Json?    @map("new_value")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([adminId])
+  @@index([module])
+  @@index([action])
+  @@index([status])
+  @@map("admin_audit_logs")
+}
+
+// ============================================================
+// Common review / rating module for drivers, passengers, rides, vehicles and services.
+// ============================================================
+
+enum ReviewTargetType {
+  DRIVER
+  PASSENGER
+  RIDE
+  VEHICLE
+  SERVICE
+}
+
+enum ReviewStatus {
+  SUBMITTED
+  SKIPPED
+  HIDDEN
+}
+
+enum ReviewTag {
+  CLEAN_CAR
+  GOOD_MUSIC
+  SAFE_DRIVING
+  FRIENDLY
+  ON_TIME
+  COMFORTABLE
+  PROFESSIONAL
+  GREAT_ROUTE
+}
+
+model Review {
+  id           String           @id @default(uuid())
+  bookingId    String?
+  reviewerId   String
+  reviewerRole Role
+  targetId     String
+  targetType   ReviewTargetType
+  rating       Int?
+  reviewTags   ReviewTag[]
+  comment      String?
+  isSkipped    Boolean          @default(false)
+  status       ReviewStatus     @default(SUBMITTED)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  booking  Booking? @relation(fields: [bookingId], references: [bookingId])
+  reviewer User     @relation("ReviewerUser", fields: [reviewerId], references: [uid])
+
+  @@unique([bookingId, reviewerId, targetId, targetType])
+  @@index([bookingId])
+  @@index([reviewerId])
+  @@index([targetId, targetType])
+}
+
+// ================= vehicle master models ====================
+
+// =====================================================
+// ENUMS
+// =====================================================
+
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+  BLOCKED
+}
+
+enum VehicleTypeEnum {
+  TWO_WHEELER
+  THREE_WHEELER
+  FOUR_WHEELER
+}
+
+enum FuelTypeEnum {
+  PETROL
+  DIESEL
+  CNG
+  ELECTRIC
+  HYBRID
+}
+
+enum RegistrationTypeEnum {
+  PRIVATE
+  COMMERCIAL
+}
+
+enum ServiceTypeCodeEnum {
+  LOCAL
+  AIRPORT
+  RENTAL
+  OUTSTATION
+  PARCEL
+}
+
+enum ApprovalStatusEnum {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  SUSPENDED
+  BLOCKED
+  EXPIRED
+}
+
+enum OperationalStatusEnum {
+  ACTIVE
+  INACTIVE
+  NOT_ELIGIBLE
+  DOC_EXPIRED
+}
+
+enum DocumentTypeEnum {
+  RC
+  INSURANCE
+  PERMIT
+  FITNESS
+  POLLUTION
+}
+
+enum VerificationStatusEnum {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum ApprovalActionTypeEnum {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  SUSPENDED
+  REACTIVATED
+  BLOCKED
+}
+
+enum AdsStatusEnum {
+  NOT_REQUESTED
+  PENDING
+  APPROVED
+  REJECTED
+  DISABLED
+}
+
+// =====================================================
+// VEHICLE CATEGORY MASTER
+// Main Vehicle Master for RideSwift
+// =====================================================
+
+model VehicleCategoryMaster {
+  id               String          @id @default(uuid())
+  merchantId       String?         @map("merchant_id")
+  name             String
+  vehicleType      VehicleTypeEnum
+  seatingCapacity  Int?
+  status           RecordStatus    @default(ACTIVE)
+  isActive         Boolean         @default(true)
+  vehicleImage     String?         @map("vehicle_image")
+  vehicleIcon      String?         @map("vehicle_icon")
+  vehicleModel     String?         @map("vehicle_model")
+  vehiclesIncluded String?         @map("vehicles_included")
+  createdBy        String?
+  updatedBy        String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  pricingRules            PricingRule[]
+  driverVehicles          DriverVehicle[]
+  driverSubscriptionPlans DriverSubscriptionPlan[]
+
+  @@unique([name, merchantId])
+  @@index([vehicleType])
+  @@index([status])
+  @@index([isActive])
+  @@map("vehicle_category_master")
+}
+
+// =====================================================
+// SERVICE TYPE MASTER
+// =====================================================
+
+model ServiceTypeMaster {
+  id          String              @id @default(uuid())
+  name        String
+  code        ServiceTypeCodeEnum @unique
+  description String?
+  sortOrder   Int?                @default(0)
+  isActive    Boolean             @default(true)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  pricingRules PricingRule[]
+  promoCodes   PromoCode[]
+
+  @@index([isActive])
+  @@index([sortOrder])
+  @@map("service_type_master")
+}
+
+// =====================================================
+// PRICING RULES
+// centralized global/state/city pricing snapshot model
+// =====================================================
+
+enum PricingScope {
+  GLOBAL
+  STATE
+  CITY
+}
+
+model PricingRule {
+  pricingRuleId     String       @id @default(uuid()) @map("id")
+  merchantId        String       @map("merchant_id")
+  pricingKey        String       @map("pricing_key")
+  scope             PricingScope @default(GLOBAL)
+  countryId         String       @map("country_id")
+  stateId           String?      @map("state_id")
+  cityId            String?      @map("city_id")
+  serviceTypeId     String       @map("service_type_id")
+  vehicleCategoryId String       @map("vehicle_category_id")
+  parentPricingId   String?      @map("parent_pricing_id")
+  version           Int          @default(1)
+  pricingConfig     Json         @map("pricing_config")
+  isActive          Boolean      @default(true) @map("is_active")
+  createdBy         String?      @map("created_by")
+  updatedBy         String?      @map("updated_by")
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+
+  merchant        Merchant              @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  country         CountryDirectory      @relation(fields: [countryId], references: [countryId])
+  state           State?                @relation(fields: [stateId], references: [id])
+  city            City?                 @relation(fields: [cityId], references: [id])
+  serviceType     ServiceTypeMaster     @relation(fields: [serviceTypeId], references: [id])
+  vehicleCategory VehicleCategoryMaster @relation(fields: [vehicleCategoryId], references: [id])
+  parentPricing   PricingRule?          @relation("PricingRuleHierarchy", fields: [parentPricingId], references: [pricingRuleId], onDelete: SetNull)
+  childPricings   PricingRule[]         @relation("PricingRuleHierarchy")
+  histories       PricingRuleHistory[]
+
+  @@unique([merchantId, pricingKey])
+  @@unique([merchantId, countryId, stateId, cityId, serviceTypeId, vehicleCategoryId, scope], name: "pricing_rule_unique_combo")
+  @@index([merchantId])
+  @@index([countryId])
+  @@index([stateId])
+  @@index([cityId])
+  @@index([serviceTypeId])
+  @@index([vehicleCategoryId])
+  @@index([scope])
+  @@index([isActive])
+  @@map("pricing_rule")
+}
+
+model PricingRuleHistory {
+  pricingRuleHistoryId String   @id @default(uuid()) @map("id")
+  pricingRuleId        String   @map("pricing_rule_id")
+  version              Int
+  changeType           String?  @map("change_type")
+  oldSnapshot          Json     @map("old_snapshot")
+  newSnapshot          Json     @map("new_snapshot")
+  changedBy            String?  @map("changed_by")
+  changeReason         String?  @map("change_reason")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  pricingRule PricingRule @relation(fields: [pricingRuleId], references: [pricingRuleId], onDelete: Cascade)
+
+  @@index([pricingRuleId])
+  @@index([version])
+  @@index([changeType])
+  @@map("pricing_rule_history")
+}
+
+// =====================================================
+// DRIVER VEHICLE
+// Actual driver vehicle
+// =====================================================
+
+model DriverVehicle {
+  driverVehicleId   String                @id @default(uuid()) @map("id")
+  driverId          String
+  vehicleCategoryId String
+  brandName         String?
+  modelName         String?
+  vehicleNumber     String                @unique
+  manufacturingYear Int
+  color             String?
+  isDefault         Boolean               @default(false)
+  isActiveForRide   Boolean               @default(false)
+  isOnlineEligible  Boolean               @default(false)
+  isAdsEnabled      Boolean               @default(false)
+  adsStatus         AdsStatusEnum         @default(NOT_REQUESTED)
+  approvalStatus    ApprovalStatusEnum    @default(PENDING)
+  operationalStatus OperationalStatusEnum @default(INACTIVE)
+  rejectionReason   String?
+  approvedBy        String?
+  approvedAt        DateTime?
+  suspendedBy       String?
+  suspendedAt       DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  vehicleCategory     VehicleCategoryMaster             @relation(fields: [vehicleCategoryId], references: [id])
+  complianceDocuments DriverVehicleComplianceDocument[]
+  approvalLogs        DriverVehicleApprovalLog[]
+
+  @@index([driverId])
+  @@index([vehicleCategoryId])
+  @@index([approvalStatus])
+  @@index([operationalStatus])
+  @@index([isDefault])
+  @@index([isActiveForRide])
+  @@index([isOnlineEligible])
+  @@index([adsStatus])
+  @@map("driver_vehicle")
+}
+
+// =====================================================
+// DRIVER VEHICLE APPROVAL LOG
+// =====================================================
+
+model DriverVehicleApprovalLog {
+  driverVehicleApprovalLogId String                 @id @default(uuid()) @map("id")
+  driverVehicleId            String
+  actionBy                   String
+  actionType                 ApprovalActionTypeEnum
+  oldStatus                  ApprovalStatusEnum?
+  newStatus                  ApprovalStatusEnum?
+  remarks                    String?
+  createdAt                  DateTime               @default(now())
+
+  driverVehicle DriverVehicle @relation(fields: [driverVehicleId], references: [driverVehicleId], onDelete: Cascade)
+
+  @@index([driverVehicleId])
+  @@index([actionBy])
+  @@index([actionType])
+  @@map("driver_vehicle_approval_log")
+}
+
+/// Dynamic vehicle document submissions governed by admin document config rules.
+model DriverVehicleComplianceDocument {
+  driverVehicleDocumentId String              @id @default(uuid()) @map("id")
+  driverVehicleId         String              @map("driver_vehicle_id")
+  documentConfigId        String              @map("document_config_id")
+  documentNumber          String?             @map("document_number")
+  frontImageUrl           String?             @map("front_image_url")
+  backImageUrl            String?             @map("back_image_url")
+  expiryDate              DateTime?           @map("expiry_date") @db.Date
+  status                  AdminDocumentStatus @default(PENDING)
+  reviewedBy              String?             @map("reviewed_by")
+  reviewedAt              DateTime?           @map("reviewed_at")
+  rejectionReason         String?             @map("rejection_reason")
+  createdAt               DateTime            @default(now()) @map("created_at")
+  updatedAt               DateTime            @updatedAt @map("updated_at")
+
+  driverVehicle  DriverVehicle                              @relation(fields: [driverVehicleId], references: [driverVehicleId], onDelete: Cascade)
+  documentConfig AdminDocumentConfig                        @relation(fields: [documentConfigId], references: [documentConfigId], onDelete: Restrict)
+  reviewLogs     DriverVehicleComplianceDocumentReviewLog[]
+
+  @@unique([driverVehicleId, documentConfigId], name: "driver_vehicle_compliance_document_unique")
+  @@index([driverVehicleId])
+  @@index([documentConfigId])
+  @@index([status])
+  @@map("driver_vehicle_documents")
+}
+
+/// Vehicle document review audit trail for admin verification actions and resubmissions.
+model DriverVehicleComplianceDocumentReviewLog {
+  driverVehicleDocumentReviewLogId String               @id @default(uuid()) @map("id")
+  driverVehicleDocumentId          String               @map("driver_vehicle_document_id")
+  oldStatus                        AdminDocumentStatus? @map("old_status")
+  newStatus                        AdminDocumentStatus  @map("new_status")
+  actionBy                         String?              @map("action_by")
+  remarks                          String?              @map("remarks")
+  createdAt                        DateTime             @default(now()) @map("created_at")
+
+  driverVehicleDocument DriverVehicleComplianceDocument @relation(fields: [driverVehicleDocumentId], references: [driverVehicleDocumentId], onDelete: Cascade)
+
+  @@index([driverVehicleDocumentId])
+  @@index([newStatus])
+  @@map("driver_vehicle_document_review_logs")
+}
+
+model ServiceZone {
+  id              String                                 @id @default(uuid())
+  name            String
+  surgeMultiplier Float                                  @default(1.0)
+  basePrice       Float                                  @default(0.0)
+  boundary        Unsupported("geometry(Polygon, 4326)")
+  metadata        Json?
+  isActive        Boolean                                @default(true)
+  createdAt       DateTime                               @default(now())
+  updatedAt       DateTime                               @updatedAt
+  city            City?                                  @relation(fields: [cityId], references: [id])
+  cityId          String?
+
+  @@index([boundary], name: "location_zone_idx", type: Gist)
+  @@index([cityId])
+}
+
+enum SuggestionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model VehicleCategorySuggestion {
+  id               String           @id @default(uuid())
+  merchantId       String           @map("merchant_id")
+  name             String
+  vehicleType      VehicleTypeEnum  @map("vehicle_type")
+  seatingCapacity  Int?             @map("seating_capacity")
+  description      String?          @db.Text
+  vehicleImage     String?          @map("vehicle_image")
+  vehicleIcon      String?          @map("vehicle_icon")
+  vehicleModel     String?          @map("vehicle_model")
+  vehiclesIncluded String?          @map("vehicles_included")
+  status           SuggestionStatus @default(PENDING)
+  rejectionReason  String?          @map("rejection_reason") @db.Text
+  approvedBy       String?          @map("approved_by")
+  rejectedBy       String?          @map("rejected_by")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([status])
+  @@map("vehicle_category_suggestion")
+}
+
+// ============================================================
+// SAAS PLAN / SUBSCRIPTION MODELS
+// ============================================================
+
+/// SaaS subscription plans managed by Super Admin.
+model SaaSPlan {
+  id             String  @id @default(uuid())
+  name           String  @unique
+  slug           String  @unique
+  description    String?
+  price          Decimal
+  durationInDays Int     @map("duration_in_days")
+
+  // --- Variety Pricing ---
+  monthlyPrice   Decimal? @map("monthly_price")
+  yearlyPrice    Decimal? @map("yearly_price")
+
+  // --- Web & App Access flags ---
+  webAccess Boolean @default(true) @map("web_access")
+  appAccess Boolean @default(false) @map("app_access")
+
+  // --- Default Tokens & Storage ---
+  includedSmsTokens    Int @default(0) @map("included_sms_tokens")
+  includedGoogleTokens Int @default(0) @map("included_google_tokens")
+  includedStorageMb    Int @default(1024) @map("included_storage_mb")
+  includedCallMins     Int @default(0) @map("included_call_mins")
+
+  // --- Services (stored as JSON array, e.g., ["LOCAL_RIDE", "RENTAL"]) ---
+  services Json @map("services")
+
+  status    String   @default("ACTIVE")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  merchants     Merchant[]
+  subscriptions MerchantSubscription[]
+  saaSInvoices  SaaSInvoice[]
+
+  @@map("saas_plans")
+}
+
+/// Active and past merchant SaaS subscriptions.
+model MerchantSubscription {
+  id         String @id @default(uuid())
+  merchantId String @map("merchant_id")
+  planId     String @map("plan_id")
+  status     String @default("ACTIVE")
+
+  startDate DateTime @map("start_date")
+  endDate   DateTime @map("end_date")
+
+  billingCycle String   @default("MONTHLY") @map("billing_cycle")
+  pricePaid    Decimal? @map("price_paid")
+
+  // --- Payment & Auto-Pay Mandate ---
+  paymentMethod           String    @default("RAZORPAY") @map("payment_method")
+  autoPayEnabled          Boolean   @default(false) @map("auto_pay_enabled")
+  razorpaySubscriptionId String?   @map("razorpay_subscription_id")
+  razorpayTokenId         String?   @map("razorpay_token_id")
+
+  lastTokenRefillAt DateTime? @map("last_token_refill_at")
+  nextTokenRefillAt DateTime? @map("next_token_refill_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  plan     SaaSPlan @relation(fields: [planId], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([merchantId])
+  @@index([planId])
+  @@index([status])
+  @@map("merchant_subscriptions")
+}
+
+enum SaaSInvoiceStatus {
+  PAID
+  PENDING
+  FAILED
+  REFUNDED
+}
+
+enum SaaSInvoicePaymentMethod {
+  CREDIT_CARD
+  BANK_TRANSFER
+  PAYPAL
+  WALLET
+  RAZORPAY
+}
+
+model SaaSInvoice {
+  id            String  @id @default(uuid())
+  invoiceNumber String  @unique @map("invoice_number")
+  merchantId    String  @map("merchant_id")
+  planId        String? @map("plan_id")
+
+  amount        Decimal                  @default(0.0)
+  paymentMethod SaaSInvoicePaymentMethod @map("payment_method")
+  status        SaaSInvoiceStatus        @default(PENDING)
+
+  billingDate DateTime  @default(now()) @map("billing_date")
+  paidAt      DateTime? @map("paid_at")
+
+  merchant Merchant  @relation(fields: [merchantId], references: [merchantId])
+  plan     SaaSPlan? @relation(fields: [planId], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([merchantId])
+  @@index([status])
+  @@index([billingDate])
+  @@map("saas_invoices")
+}
+
+// ============================================================
+// MERCHANT WALLET & API USAGE MODELS
+// ============================================================
+
+/// Dedicated financial wallet for Merchant SaaS accounts.
+model MerchantWallet {
+  id                     String    @id @default(uuid())
+  merchantId             String    @unique @map("merchant_id")
+  balance                Decimal   @default(0.0) @map("balance")
+  totalSpent             Decimal   @default(0.0) @map("total_spent")
+  lastRechargeAt         DateTime? @map("last_recharge_at")
+  minWalletBalance       Decimal   @default(0.0) @map("min_wallet_balance")
+  autoRechargeAmount     Decimal   @default(0.0) @map("auto_recharge_amount")
+  autoPayEnabled         Boolean   @default(false) @map("auto_pay_enabled")
+  razorpayMandateTokenId String?   @map("razorpay_mandate_token_id")
+  autoPayMethod          String?   @map("auto_pay_method")
+  lastAutoTopupAttemptAt DateTime? @map("last_auto_topup_attempt_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  merchant     Merchant                    @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  transactions MerchantWalletTransaction[]
+
+  @@map("merchant_wallets")
+}
+
+enum MerchantTransactionType {
+  CREDIT_RECHARGE
+  DEBIT_API_QUOTA
+  DEBIT_SUBSCRIPTION
+  REFUND
+}
+
+/// Transaction history for Merchant Wallets.
+model MerchantWalletTransaction {
+  id               String                  @id @default(uuid())
+  merchantWalletId String                  @map("merchant_wallet_id")
+  amount           Decimal
+  type             MerchantTransactionType
+  status           TransactionStatus       @default(COMPLETED)
+  description      String?
+  referenceId      String?                 @map("reference_id") // Payment gateway Order ID / Token Top-up ID
+  gstPercent       Decimal?                @default(0) @map("gst_percent")
+  gstAmount        Decimal?                @default(0) @map("gst_amount")
+  totalCharged     Decimal?                @default(0) @map("total_charged") // baseAmount + gstAmount paid to gateway
+  createdAt        DateTime                @default(now()) @map("created_at")
+
+  merchantWallet MerchantWallet @relation(fields: [merchantWalletId], references: [id], onDelete: Cascade)
+
+  @@index([merchantWalletId])
+  @@map("merchant_wallet_transactions")
+}
+
+// ============================================================
+// MERCHANT BILLING & ACCOUNTS MODELS
+// ============================================================
+
+enum BillingInvoiceType {
+  COMMISSION
+  SUBSCRIPTION
+}
+
+enum BillingInvoiceStatus {
+  PAID
+  PENDING
+  FAILED
+}
+
+enum SettlementStatus {
+  SETTLED
+  UNSETTLED
+}
+
+enum PayoutStatus {
+  COMPLETED
+  PROCESSING
+  FAILED
+}
+
+enum PayoutMethod {
+  BANK_TRANSFER
+  CASH
+  UPI
+}
+
+/// Model to track invoices generated for commission or subscriptions.
+model MerchantBillingInvoice {
+  invoiceId     String               @id @default(uuid()) @map("mbi_id")
+  invoiceNumber String               @unique @map("invoice_number")
+  merchantId    String               @map("merchant_id")
+  driverId      String?              @map("driver_id")
+  amount        Decimal              @db.Decimal(10, 2)
+  type          BillingInvoiceType
+  status        BillingInvoiceStatus @default(PENDING)
+  issuedAt      DateTime             @default(now()) @map("issued_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+
+  merchant Merchant       @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  driver   DriverProfile? @relation(fields: [driverId], references: [driverId], onDelete: SetNull)
+
+  @@index([merchantId])
+  @@index([driverId])
+  @@index([status])
+  @@index([type])
+  @@map("merchant_billing_invoice_table")
+}
+
+/// Model to track settlements for drivers under a merchant.
+model MerchantSettlement {
+  settlementId String           @id @default(uuid()) @map("ms_id")
+  merchantId   String           @map("merchant_id")
+  driverId     String           @map("driver_id")
+  ridesCount   Int              @default(0) @map("rides_count")
+  grossAmount  Decimal          @map("gross_amount") @db.Decimal(10, 2)
+  commission   Decimal          @map("commission") @db.Decimal(10, 2)
+  netAmount    Decimal          @map("net_amount") @db.Decimal(10, 2)
+  status       SettlementStatus @default(UNSETTLED)
+  startDate    DateTime         @map("start_date")
+  endDate      DateTime         @map("end_date")
+  settledAt    DateTime?        @map("settled_at")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+
+  merchant Merchant      @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  driver   DriverProfile @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([driverId])
+  @@index([status])
+  @@map("merchant_settlement_table")
+}
+
+/// Model to track actual payouts processed for drivers under a merchant.
+model MerchantPayout {
+  payoutId    String       @id @default(uuid()) @map("mp_id")
+  merchantId  String       @map("merchant_id")
+  driverId    String       @map("driver_id")
+  amount      Decimal      @db.Decimal(10, 2)
+  method      PayoutMethod @default(BANK_TRANSFER)
+  status      PayoutStatus @default(PROCESSING)
+  payoutDate  DateTime     @default(now()) @map("payout_date")
+  referenceId String?      @map("reference_id")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  merchant Merchant      @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  driver   DriverProfile @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([driverId])
+  @@index([status])
+  @@map("merchant_payout_table")
+}
+
+enum GatewayStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum PaymentTransactionStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+/// Master list of payment gateways controlled by Super Admin
+model PaymentGateway {
+  id               String        @id @default(uuid()) @map("id")
+  name             String
+  code             String        @unique
+  status           GatewayStatus @default(ACTIVE)
+  credentialSchema Json          @map("credential_schema") // Schema defining fields (e.g. keyId, keySecret)
+  logo             String?
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  merchantConfigs MerchantPaymentConfig[]
+  transactions    PaymentTransaction[]
+
+  @@index([status])
+  @@map("payment_gateways")
+}
+
+/// Merchant specific configurations for their selected gateway
+model MerchantPaymentConfig {
+  id          String   @id @default(uuid()) @map("id")
+  merchantId  String   @map("merchant_id")
+  gatewayId   String   @map("gateway_id")
+  credentials String   @map("credentials") // Encrypted JSON string
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  merchant Merchant       @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  gateway  PaymentGateway @relation(fields: [gatewayId], references: [id], onDelete: Restrict)
+
+  @@unique([merchantId, gatewayId])
+  @@index([merchantId])
+  @@index([gatewayId])
+  @@index([isActive])
+  @@map("merchant_payment_configs")
+}
+
+/// Unified audit ledger of all transaction attempts
+model PaymentTransaction {
+  id                   String                   @id @default(uuid()) @map("id")
+  merchantId           String                   @map("merchant_id")
+  bookingId            String?                  @map("booking_id")
+  gatewayId            String                   @map("gateway_id")
+  gatewayTransactionId String?                  @map("gateway_transaction_id")
+  gatewayOrderId       String?                  @map("gateway_order_id")
+  amount               Decimal                  @db.Decimal(10, 2)
+  currency             String                   @default("INR")
+  gstPercent           Decimal?                 @default(0) @map("gst_percent") @db.Decimal(5, 2)
+  gstAmount            Decimal?                 @default(0) @map("gst_amount") @db.Decimal(10, 2)
+  status               PaymentTransactionStatus @default(PENDING)
+  requestPayload       Json?                    @map("request_payload")
+  responsePayload      Json?                    @map("response_payload")
+  createdAt            DateTime                 @default(now()) @map("created_at")
+  updatedAt            DateTime                 @updatedAt @map("updated_at")
+
+  merchant Merchant       @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  booking  Booking?       @relation(fields: [bookingId], references: [bookingId], onDelete: SetNull)
+  gateway  PaymentGateway @relation(fields: [gatewayId], references: [id], onDelete: Restrict)
+
+  @@index([merchantId])
+  @@index([bookingId])
+  @@index([gatewayTransactionId])
+  @@index([gatewayOrderId])
+  @@index([status])
+  @@map("payment_transactions")
+}
+
+enum RevenueModel {
+  SUBSCRIPTION
+  COMMISSION
+}
+
+enum SubscriptionDurationOption {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+model DriverSubscriptionPlan {
+  id                String @id @default(uuid())
+  merchantId        String @map("merchant_id")
+  vehicleCategoryId String @map("vehicle_category_id")
+
+  // Location Configuration
+  countryId String @map("country_id")
+  stateId   String @map("state_id")
+  cityId    String @map("city_id")
+
+  // Pricing
+  dailyPrice   Decimal? @map("daily_price")
+  weeklyPrice  Decimal? @map("weekly_price")
+  monthlyPrice Decimal? @map("monthly_price")
+
+  description String?
+  isActive    Boolean @default(true) @map("is_active")
+  isDeleted   Boolean @default(false) @map("is_deleted")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  merchant        Merchant                     @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  vehicleCategory VehicleCategoryMaster        @relation(fields: [vehicleCategoryId], references: [id])
+  state           State                        @relation(fields: [stateId], references: [id])
+  city            City                         @relation(fields: [cityId], references: [id])
+  purchases       DriverSubscriptionPurchase[]
+
+  @@map("driver_subscription_plans")
+}
+
+model DriverSubscriptionPurchase {
+  id                 String                     @id @default(uuid())
+  driverId           String                     @map("driver_id")
+  subscriptionPlanId String                     @map("subscription_plan_id")
+  merchantId         String                     @map("merchant_id")
+  type               SubscriptionDurationOption
+  pricePaid          Decimal                    @map("price_paid")
+  gstPaid            Decimal                    @map("gst_paid")
+  startDate          DateTime                   @map("start_date")
+  endDate            DateTime                   @map("end_date")
+  status             String                     @default("ACTIVE") // ACTIVE, EXPIRED, CANCELLED
+  createdAt          DateTime                   @default(now()) @map("created_at")
+
+  driver   DriverProfile          @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+  plan     DriverSubscriptionPlan @relation(fields: [subscriptionPlanId], references: [id])
+  merchant Merchant               @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@map("driver_subscription_purchases")
+}
+
+/// Merchant-specific platform settings with proper Boolean columns.
+model MerchantSetting {
+  id         String @id @default(uuid())
+  merchantId String @unique @map("merchant_id")
+
+  localRides      Boolean @default(true) @map("local_rides")
+  rentalRides     Boolean @default(true) @map("rental_rides")
+  outstationRides Boolean @default(true) @map("outstation_rides")
+  airportRides    Boolean @default(true) @map("airport_rides")
+  parcelDelivery  Boolean @default(true) @map("parcel_delivery")
+  tipping         Boolean @default(true) @map("tipping")
+  pauseRides      Boolean @default(true) @map("pause_rides")
+
+  // Support details
+  supportEmail  String? @map("support_email")
+  supportNumber String? @map("support_number")
+
+  // Mail settings
+  mailHost String? @map("mail_host")
+  mailPort Int?    @map("mail_port")
+  mailUser String? @map("mail_user")
+  mailPass String? @map("mail_pass")
+
+  // Company details
+  companyName    String? @map("company_name")
+  companyAddress String? @map("company_address")
+  companyPincode String? @map("company_pincode")
+  companyIcon    String? @map("company_icon")
+
+  // Vehicle settings
+  minAllowedYear Int? @map("min_allowed_year")
+
+  // Marketing & Analytics Keys
+  googleTabManagerKey String? @map("google_tab_manager_key")
+  metaPixelCodeKey    String? @map("meta_pixel_code_key")
+
+  // GST Settings
+  isGSTApplicable Boolean  @default(false) @map("is_gst_applicable")
+  gstPercentage   Decimal? @default(0) @map("gst_percentage")
+
+  // Live Tracking Settings
+  trackingDomain String? @map("tracking_domain")
+
+  // Driver Wallet Settings
+  minimumWalletBalance Decimal @default(0) @map("minimum_wallet_balance")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@map("merchant_settings")
+}
+
+model MerchantRevenueSetting {
+  id         String   @id @default(uuid())
+  merchantId String   @unique @map("merchant_id")
+  merchant   Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  // --- Commission Model Settings ---
+  commissionRate  Decimal @default(0) @map("commission_rate")
+  gstOnCommission Decimal @default(0) @map("gst_on_commission")
+
+  // --- Platform Fee & Tax Invoice Settings (Rupees RS) ---
+  platformFee                Decimal @default(0) @map("platform_fee")
+  gstOnPlatformFee           Decimal @default(0) @map("gst_on_platform_fee")
+  taxInvoicePrefix           String  @default("RS-INV-") @map("tax_invoice_prefix")
+  applyPlatformFeeOnAllRides Boolean @default(false) @map("apply_platform_fee_on_all_rides")
+  includeGstInFareEstimate   Boolean @default(false) @map("include_gst_in_fare_estimate")
+
+  // --- Subscription Model Settings (Driver Subscription GST) ---
+  gstOnSubscription Decimal @default(0) @map("gst_on_subscription")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([merchantId])
+  @@map("merchant_revenue_settings")
+}
+
+// ============================================================
+// MERCHANT CMS MODULE MODELS
+// ============================================================
+
+model CmsContent {
+  id              String  @id
+  merchantId      String  @map("merchant_id")
+  title           String
+  contentType     String  @map("content_type")
+  urlSlug         String  @map("url_slug")
+  content         String  @db.Text
+  author          String?
+  status          String  @default("published")
+  views           Int     @default(0)
+  isSystemDefault Boolean @default(true) @map("is_system_default")
+
+  createdBy String?  @map("created_by")
+  updatedBy String?  @map("updated_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@unique([merchantId, urlSlug])
+  @@index([merchantId])
+  @@index([urlSlug])
+  @@index([contentType, status])
+  @@map("cms_contents")
+}
+
+enum CmsFaqRole {
+  PASSENGER
+  DRIVER
+}
+
+model CmsFaq {
+  id           String     @id
+  merchantId   String     @map("merchant_id")
+  userRole     CmsFaqRole @default(PASSENGER) @map("user_role")
+  question     String
+  answer       String     @db.Text
+  category     String     @default("general")
+  displayOrder Int        @default(1) @map("display_order")
+
+  createdBy String?  @map("created_by")
+  updatedBy String?  @map("updated_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([merchantId, userRole])
+  @@index([category])
+  @@index([displayOrder])
+  @@map("cms_faqs")
+}
+
+model CmsMedia {
+  id                  String  @id
+  merchantId          String  @unique @map("merchant_id")
+  customerSplashImage String? @map("customer_splash_image")
+  driverSplashImage   String? @map("driver_splash_image")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@map("cms_media")
+}
+
+/// Global Admin Settings Model
+model AdminSetting {
+  id                 String  @id @default(uuid())
+  adminSupportNumber String? @map("admin_support_number")
+  adminSupportEmail  String? @map("admin_support_email")
+
+  // Company / Branding Details
+  companyName    String? @map("company_name")
+  companyAddress String? @map("company_address")
+  companyPincode String? @map("company_pincode")
+  companyPic     String? @map("company_pic")
+  gstNo          String? @map("gst_no")
+
+  // SMTP Configuration
+  mailHost String? @map("mail_host")
+  mailPort Int?    @map("mail_port")
+  mailUser String? @map("mail_user")
+  mailPass String? @map("mail_pass")
+
+  // Firebase Credentials
+  firebaseProjectId           String? @map("firebase_project_id")
+  firebasePrivateKeyId        String? @map("firebase_private_key_id")
+  firebasePrivateKey          String? @map("firebase_private_key") @db.Text
+  firebaseClientEmail         String? @map("firebase_client_email")
+  firebaseClientId            String? @map("firebase_client_id")
+  firebaseAuthUri             String? @map("firebase_auth_uri")
+  firebaseTokenUri            String? @map("firebase_token_uri")
+  firebaseAuthProviderCertUrl String? @map("firebase_auth_provider_cert_url")
+  firebaseClientCertUrl       String? @map("firebase_client_cert_url")
+  firebaseUniverseDomain      String? @map("firebase_universe_domain")
+
+  firebaseStorageBucket     String? @map("firebase_storage_bucket")
+  firebaseApiKey            String? @map("firebase_api_key")
+  firebaseAuthDomain        String? @map("firebase_auth_domain")
+  firebaseMessagingSenderId String? @map("firebase_messaging_sender_id")
+  firebaseAppId             String? @map("firebase_app_id")
+  firebaseMeasurementId     String? @map("firebase_measurement_id")
+
+  // Google Auth Credentials
+  googleAuthClientId     String? @map("google_auth_client_id")
+  googleAuthClientSecret String? @map("google_auth_client_secret")
+
+  // MSG91 Credentials
+  msg91AuthKey                 String?  @map("msg91_auth_key")
+  msg91SenderId                String?  @map("msg91_sender_id")
+  msg91OtpTemplateId           String?  @map("msg91_otp_template_id")
+  msg91BookingTemplateId       String?  @map("msg91_booking_template_id")
+  msg91CostPerApi              Decimal? @map("msg91_cost_per_api")
+  msg91LimitPercentageForAlert Int?     @map("msg91_limit_percentage")
+
+  // Payment Gateways (RazorPay)
+  razorpayKeyId     String? @map("razorpay_key_id")
+  razorpayKeySecret String? @map("razorpay_key_secret")
+
+  // Google Maps API
+  googleMapsApiKey                  String?  @map("google_maps_api_key")
+  googleMapsCostPerApi              Decimal? @map("google_maps_cost_per_api")
+  googleMapsLimitPercentageForAlert Int?     @map("google_maps_limit_percentage")
+
+  // WebRTC Voice Calling Pricing & Alert
+  webrtcCostPerMinute               Decimal? @default(0.50) @map("webrtc_cost_per_minute")
+  webrtcLimitPercentageForAlert     Int?     @default(80) @map("webrtc_limit_percentage")
+
+  // Firebase Storage Pricing & Alert
+  firebaseStorageCostPerGb               Decimal? @default(0.026) @map("firebase_storage_cost_per_gb")
+  firebaseStorageLimitPercentageForAlert Int?     @default(80) @map("firebase_storage_limit_percentage")
+
+  // Vehicle Tracking Icons for Map Rendering
+  trackingCarIcon  String? @map("tracking_car_icon")
+  trackingBikeIcon String? @map("tracking_bike_icon")
+  trackingAutoIcon String? @map("tracking_auto_icon")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("admin_settings")
+}
+
+/// Model to track cash collected from owned drivers by a merchant admin.
+model MerchantCashCollection {
+  id             String   @id @default(uuid()) @map("mcc_id")
+  merchantId     String   @map("merchant_id")
+  driverId       String   @map("driver_id")
+  amount         Decimal  @db.Decimal(10, 2)
+  collectionDate DateTime @map("collection_date")
+  paymentMode    String   @map("payment_mode") // CASH, BANK_DEPOSIT, ONLINE_TRANSFER
+  receiptNumber  String   @unique @map("receipt_number")
+  notes          String?  @db.Text
+  status         String   @default("VERIFIED") // VERIFIED, PENDING
+
+  collectedById String? @map("collected_by_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  merchant    Merchant      @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  driver      DriverProfile @relation(fields: [driverId], references: [driverId], onDelete: Cascade)
+  collectedBy User?         @relation("CollectedByAdmin", fields: [collectedById], references: [uid], onDelete: SetNull)
+
+  @@index([merchantId])
+  @@index([driverId])
+  @@map("merchant_cash_collection")
+}
+
+model MerchantEnquiry {
+  id         String  @id @default(uuid()) @map("id")
+  merchantId String  @map("merchant_id")
+  userId     String? @map("user_id")
+  name       String  @map("name")
+  number     String  @map("number")
+  email      String? @map("email")
+  message    String  @map("message") @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  user     User?    @relation(fields: [userId], references: [uid], onDelete: SetNull)
+
+  @@index([merchantId])
+  @@index([userId])
+  @@map("merchant_enquiries")
+}
+
+enum TokenType {
+  GOOGLE_API
+  SMS
+  WEBRTC_MINUTES
+  STORAGE_BYTES
+}
+
+enum StorageMediaType {
+  IMAGE
+  CALL_RECORDING
+  DOCUMENT
+  OTHER
+}
+
+model MerchantStorageObject {
+  id           String           @id @default(uuid())
+  merchantId   String           @map("merchant_id")
+  filePath     String           @unique @map("file_path")
+  fileUrl      String           @map("file_url") @db.Text
+  sizeBytes    Decimal          @db.Decimal(20, 0) @map("size_bytes")
+  mediaType    StorageMediaType @default(OTHER) @map("media_type")
+  mimeType     String?          @map("mime_type")
+  uploadedById String?          @map("uploaded_by_id")
+  referenceId  String?          @map("reference_id")
+  status       String           @default("ACTIVE")
+  deletedAt    DateTime?        @map("deleted_at")
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId, status])
+  @@index([merchantId, mediaType])
+  @@map("merchant_storage_objects")
+}
+
+model TokenConsumptionLog {
+  id             String    @id @default(uuid())
+  merchantId     String    @map("merchant_id")
+  tokenType      TokenType @map("token_type")
+  tokensDeducted Int       @map("tokens_deducted")
+  reason         String?   @db.Text
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@index([tokenType])
+  @@map("token_consumption_logs")
+}
+
+model CachedLocation {
+  id       String @id @default(uuid())
+  placeId  String @unique // Google's unique Place ID
+  provider String @default("GOOGLE") // In case you ever add Ola Maps or Mapbox later!
+
+  // Display Data
+  mainText         String  @db.VarChar(255) // "Indira Gandhi Intl Airport"
+  secondaryText    String? @db.Text // "New Delhi, Delhi, India"
+  formattedAddress String? @db.Text // Full complete address
+
+  // Geolocation Data
+  latitude  Decimal? @db.Decimal(10, 7)
+  longitude Decimal? @db.Decimal(10, 7)
+
+  // Extracted Components (Crucial for filtering & analytics)
+  city       String? @db.VarChar(100) // e.g., "Mumbai"
+  state      String? @db.VarChar(100) // e.g., "Maharashtra"
+  country    String? @db.VarChar(100)
+  postalCode String? @db.VarChar(20)
+
+  // Metadata
+  types    String[] @default([]) // e.g., ["airport", "transit_station"]
+  hitCount Int      @default(1) // To track the most popular destinations
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([mainText])
+  @@index([city])
+  @@index([provider])
+  @@map("cached_locations")
+}
+
+// ============================================================
+// LEADS & ENQUIRY MANAGEMENT
+// ============================================================
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  IN_PROGRESS
+  QUALIFIED
+  CONVERTED
+  REJECTED
+}
+
+/// Master enquiry form fields seeded by backend (e.g. customerName, phoneNumber, etc.)
+model LeadMasterField {
+  id                String   @id @default(uuid()) @map("id")
+  fieldKey          String   @unique @map("field_key")
+  label             String
+  description       String
+  isRequired        Boolean  @default(false) @map("is_required")
+  defaultShowInForm Boolean  @default(true)  @map("default_show_in_form")
+  displayOrder      Int      @default(0)     @map("display_order")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt      @map("updated_at")
+
+  merchantFields    MerchantLeadField[]
+
+  @@map("lead_master_fields")
+}
+
+/// Merchant configuration for which enquiry fields appear on web form and table
+model MerchantLeadField {
+  id           String          @id @default(uuid()) @map("id")
+  merchantId   String          @map("merchant_id")
+  fieldKey     String          @map("field_key")
+  showInForm   Boolean         @default(true) @map("show_in_form")
+  isRequired   Boolean         @default(false) @map("is_required")
+  displayOrder Int             @default(0)    @map("display_order")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt      @map("updated_at")
+
+  merchant     Merchant        @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  masterField  LeadMasterField @relation(fields: [fieldKey], references: [fieldKey], onDelete: Cascade)
+
+  @@unique([merchantId, fieldKey])
+  @@index([merchantId])
+  @@map("merchant_lead_fields")
+}
+
+/// Merchant-level settings for leads and enquiries
+model MerchantLeadSetting {
+  id           String   @id @default(uuid()) @map("id")
+  merchantId   String   @unique @map("merchant_id")
+  verifyViaOtp Boolean  @default(false) @map("verify_via_otp")
+  notifyEmail  String?  @map("notify_email")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt      @map("updated_at")
+
+  merchant     Merchant @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@map("merchant_lead_settings")
+}
+
+/// Customer enquiries / leads submitted via website contact & enquiry forms
+model Lead {
+  leadId         String     @id @default(uuid()) @map("id")
+  enquiryId      String     @map("enquiry_id")
+  merchantId     String     @map("merchant_id")
+  customerName   String     @map("customer_name")
+  phoneNumber    String     @map("phone_number")
+  email          String?    @map("email")
+  city           String?    @map("city")
+  cityFrom       String?    @map("city_from")
+  cityTo         String?    @map("city_to")
+  company        String?    @map("company")
+  subject        String?    @map("subject")
+  message        String?    @map("message") @db.Text
+  serviceType    String?    @map("service_type")
+  additionalData Json?      @map("additional_data")
+  isOtpVerified  Boolean    @default(false) @map("is_otp_verified")
+  status         LeadStatus @default(NEW)
+  source         String     @default("WEBSITE")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt      @map("updated_at")
+
+  merchant       Merchant   @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([merchantId, createdAt])
+  @@index([merchantId, status])
+  @@index([enquiryId])
+  @@map("leads")
+}
+
+// ============================================================
+// TOUR PACKAGES MANAGEMENT
+// ============================================================
+
+enum TourPackageStatus {
+  ACTIVE
+  INACTIVE
+}
+
+/// Merchant tour and holiday travel packages
+model TourPackage {
+  id            String            @id @default(uuid()) @map("id")
+  merchantId    String            @map("merchant_id")
+  name          String            @map("name")
+  imageUrl      String?           @map("image_url")
+  duration      String            @map("duration")
+  startingPrice Decimal           @map("starting_price") @db.Decimal(10, 2)
+  stateId       String?           @map("state_id")
+  placesCovered String?           @map("places_covered") @db.Text
+  description   String            @map("description") @db.Text
+  status        TourPackageStatus @default(ACTIVE) @map("status")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  merchant      Merchant          @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  state         State?            @relation(fields: [stateId], references: [id], onDelete: SetNull)
+  enquiries     TourPackageEnquiry[]
+
+  @@index([merchantId, status])
+  @@index([merchantId, createdAt])
+  @@index([stateId])
+  @@map("tour_packages")
+}
+
+enum PackageEnquiryStatus {
+  NEW
+  CONTACTED
+  CONVERTED
+  CANCELLED
+}
+
+/// Enquiries submitted by users for specific tour packages
+model TourPackageEnquiry {
+  id                 String               @id @default(uuid()) @map("id")
+  enquiryId          String               @map("enquiry_id")
+  merchantId         String               @map("merchant_id")
+  packageId          String               @map("package_id")
+  customerName       String               @map("customer_name")
+  phoneNumber        String               @map("phone_number")
+  email              String?              @map("email")
+  travelDate         DateTime?            @map("travel_date")
+  numberOfTravellers Int                  @default(1) @map("number_of_travellers")
+  pickupLocation     String?              @map("pickup_location")
+  message            String?              @map("message") @db.Text
+  status             PackageEnquiryStatus @default(NEW) @map("status")
+  createdAt          DateTime             @default(now()) @map("created_at")
+  updatedAt          DateTime             @updatedAt @map("updated_at")
+
+  merchant           Merchant             @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  package            TourPackage          @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, createdAt])
+  @@index([merchantId, status])
+  @@index([packageId])
+  @@index([enquiryId])
+  @@map("tour_package_enquiries")
+}
+
+// ============================================================
+// INTERCITY ROUTES MANAGEMENT
+// ============================================================
+
+enum RouteStatus {
+  ACTIVE
+  INACTIVE
+}
+
+/// Intercity pre-configured routes created by merchants
+model IntercityRoute {
+  id                String       @id @default(uuid()) @map("id")
+  merchantId        String       @map("merchant_id")
+  originCityId      String       @map("origin_city_id")
+  destinationCityId String       @map("destination_city_id")
+  status            RouteStatus  @default(ACTIVE) @map("status")
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+
+  merchant          Merchant     @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+  originCity        City         @relation("OriginCityRoutes", fields: [originCityId], references: [id])
+  destinationCity   City         @relation("DestinationCityRoutes", fields: [destinationCityId], references: [id])
+  fares             RouteVehicleCategoryFare[]
+  bookings          Booking[]
+
+  @@unique([merchantId, originCityId, destinationCityId])
+  @@index([merchantId, status])
+  @@index([originCityId])
+  @@index([destinationCityId])
+  @@map("intercity_routes")
+}
+
+/// Vehicle category pricing tiers configured for an intercity route
+model RouteVehicleCategoryFare {
+  id                String   @id @default(uuid()) @map("id")
+  routeId           String   @map("route_id")
+  vehicleCategoryId String   @map("vehicle_category_id")
+  categoryName      String   @map("category_name")
+  oneWayPrice       Decimal  @map("one_way_price") @db.Decimal(10, 2)
+  roundTripPrice    Decimal  @map("round_trip_price") @db.Decimal(10, 2)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  route             IntercityRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@unique([routeId, vehicleCategoryId])
+  @@index([routeId])
+  @@map("route_vehicle_category_fares")
+}
+
+/// Call status tracking for In-App WebRTC voice calls
+enum CallStatus {
+  INITIATED
+  RINGING
+  CONNECTED
+  REJECTED
+  BUSY
+  MISSED
+  CANCELLED
+  FAILED
+  ENDED
+}
+
+/// Call recording archival status for Firebase Storage
+enum RecordingStatus {
+  NOT_RECORDED
+  UPLOADING
+  UPLOADED
+  FAILED
+}
+
+/// WebRTC voice call log model linking participants, booking, and recording
+model CallLog {
+  id              String          @id @default(uuid())
+  callSessionId   String          @unique @map("call_session_id")
+  bookingId       String          @map("booking_id")
+  callerId        String          @map("caller_id")
+  callerRole      Role            @map("caller_role")
+  receiverId      String          @map("receiver_id")
+  receiverRole    Role            @map("receiver_role")
+  status          CallStatus      @default(INITIATED)
+  startedAt       DateTime        @default(now()) @map("started_at")
+  connectedAt     DateTime?       @map("connected_at")
+  endedAt         DateTime?       @map("ended_at")
+  durationSeconds Int             @default(0) @map("duration_seconds")
+  billedMinutes   Int?            @default(0) @map("billed_minutes")
+  callCost        Decimal?        @default(0.00) @map("call_cost")
+  isFreeTier      Boolean?        @default(true) @map("is_free_tier")
+  endReason       String?         @map("end_reason")
+  recordingUrl    String?         @map("recording_url")
+  recordingPath   String?         @map("recording_path")
+  recordingSize   Int?            @map("recording_size")
+  recordingStatus RecordingStatus @default(NOT_RECORDED) @map("recording_status")
+  merchantId      String?         @map("merchant_id")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  booking  Booking   @relation(fields: [bookingId], references: [bookingId], onDelete: Cascade)
+  caller   User      @relation("CallerCalls", fields: [callerId], references: [uid], onDelete: Cascade)
+  receiver User      @relation("ReceiverCalls", fields: [receiverId], references: [uid], onDelete: Cascade)
+  merchant Merchant? @relation(fields: [merchantId], references: [merchantId], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([callerId])
+  @@index([receiverId])
+  @@index([merchantId])
+  @@map("call_logs")
+}

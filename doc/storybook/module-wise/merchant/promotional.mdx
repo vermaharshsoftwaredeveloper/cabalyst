@@ -1,0 +1,1715 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Promotional" />
+
+# Merchant Promotional & Growth Marketing
+
+The **Merchant Promotional Module** provides a multi-tenant suite of passenger acquisition, customer retention, and driver incentive tools. It encompasses 6 interconnected marketing engines:
+1. **Promocodes**: Public or targeted voucher codes with geographic scoping, usage caps, and service restrictions.
+2. **Coupons**: Personalized single-use vouchers issued directly to individual passenger profiles.
+3. **Referral Programs**: Viral loop reward mechanisms for riders and drivers with reward coin bonuses.
+4. **App Banners**: In-app carousel graphics displayed to riders or drivers with deep linking.
+5. **Customer Loyalty Rewards**: Coin earn/burn economic rates and max checkout discount limits.
+6. **Milestone Campaigns**: Gamified behavioral achievement triggers (e.g. complete 50 trips ➔ earn bonus reward coins).
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/promotional` are guarded by enterprise security middlewares:
+- `authMiddleware`: Validates merchant JWT bearer credentials.
+- `requireActiveAccount()`: Verifies account is active and unsubordinated.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts access to authorized operational staff.
+- `resolveMerchantContext({ requireContext: true })`: Binds `req.merchantId` to strictly segregate marketing data by tenant.
+- `requireMerchantWebAccess()`: Verifies tenant subscription tier grants web dashboard access.
+- `requireMerchantOperation('PROMO_CODES', 'read' | 'create' | 'update' | 'delete')`: Validates fine-grained RBAC capabilities.
+
+---
+
+## 1. Promocodes Engine (`/promocode`)
+
+### 1.1 Create Promocode
+
+`POST /v1/merchant/promotional/promocode/create`
+
+Creates a new promotional discount voucher with flexible discount calculations and geo-fencing scopes.
+
+#### Multi-Variant Breakdown (Rule 10 Mandate)
+
+---
+
+#### Variant A: `PERCENTAGE` Discount Promocode
+
+Applies a percentage discount on the ride fare, capped at a maximum ceiling amount.
+
+##### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `promoCode` | `string` | **Required** | Alphanumeric, uppercase, unique | The voucher string passengers type at checkout. |
+| `title` | `string` | **Required** | Non-empty string | Human-readable marketing title. |
+| `description` | `string` | Optional | String | Detailed campaign terms. |
+| `discountType` | `string` | **Required** | Must be `"PERCENTAGE"` | Percentage calculation engine. |
+| `discountValue` | `number` | **Required** | Range: `1` to `100` | Percentage discount rate. |
+| `maxDiscountAmount` | `number` | **Required** | Number > `0` | Upper limit in INR to prevent disproportionate deductions on expensive rides. |
+| `minOrderValue` | `number` | Optional | Number >= `0`, default `0` | Minimum fare required before discount applies. |
+| `locationScope` | `string` | **Required** | `"GLOBAL"`, `"STATE"`, `"CITY"` | Geographic boundary of coupon validity. |
+| `cityId` | `string` | Conditional | Required if `locationScope = "CITY"` | Target city ID. |
+| `serviceTypeCode` | `string` | Optional | `"LOCAL"`, `"AIRPORT"`, `"RENTAL"`, `"OUTSTATION"`, `"PARCEL"` | Restricts promo to a specific service. |
+| `expiryDate` | `string` | **Required** | Valid future ISO date | Expiration timestamp. |
+| `usageLimit` | `integer` | Optional | Integer > `0` | Total global redemption cap. |
+| `maxUsagePerUser` | `integer` | Optional | Integer > `0`, default `1` | Max times a single passenger can redeem. |
+
+##### Request Body Preview
+
+```json
+{
+  "promoCode": "MONSOON20",
+  "title": "20% Monsoon Ride Discount",
+  "description": "Save 20% on city rides up to ₹100",
+  "discountType": "PERCENTAGE",
+  "discountValue": 20,
+  "maxDiscountAmount": 100.00,
+  "minOrderValue": 250.00,
+  "locationScope": "CITY",
+  "cityId": "city_delhi_01",
+  "serviceTypeCode": "LOCAL",
+  "expiryDate": "2026-12-31T23:59:59.000Z",
+  "usageLimit": 500,
+  "maxUsagePerUser": 2
+}
+```
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code added successfully",
+  "data": {
+    "id": "promo_991823a",
+    "promoCode": "MONSOON20",
+    "title": "20% Monsoon Ride Discount",
+    "discountType": "PERCENTAGE",
+    "discountValue": 20.00,
+    "maxDiscountAmount": 100.00,
+    "minOrderValue": 250.00,
+    "locationScope": "CITY",
+    "cityId": "city_delhi_01",
+    "serviceTypeCode": "LOCAL",
+    "isActive": true,
+    "expiryDate": "2026-12-31T23:59:59.000Z",
+    "usageLimit": 500,
+    "usedCount": 0,
+    "createdAt": "2026-03-01T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+#### Variant B: `FIXED` Discount Promocode
+
+Deducts a flat monetary amount from the final trip fare.
+
+##### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `promoCode` | `string` | **Required** | Alphanumeric, uppercase, unique | The voucher string passengers type at checkout. |
+| `title` | `string` | **Required** | Non-empty string | Human-readable campaign title. |
+| `description` | `string` | Optional | String | Terms of offer. |
+| `discountType` | `string` | **Required** | Must be `"FIXED"` | Flat rate deduction engine. |
+| `discountValue` | `number` | **Required** | Number > `0` | Flat amount in INR deducted from fare. |
+| `minOrderValue` | `number` | Optional | Number >= `0` | Minimum fare required to activate. |
+| `locationScope` | `string` | **Required** | `"GLOBAL"` | Worldwide / tenant-wide scope. |
+| `serviceTypeCode` | `string` | Optional | `"AIRPORT"` | Dedicated airport transfer promo. |
+| `expiryDate` | `string` | **Required** | Valid future ISO date | Expiration timestamp. |
+| `usageLimit` | `integer` | Optional | Integer > `0` | Global redemptions cap. |
+| `maxUsagePerUser` | `integer` | Optional | Integer > `0` | Max times a passenger can apply code. |
+
+##### Request Body Preview
+
+```json
+{
+  "promoCode": "AIRPORT50",
+  "title": "Flat ₹50 Off Airport Rides",
+  "description": "Get flat ₹50 discount on all airport bookings",
+  "discountType": "FIXED",
+  "discountValue": 50.00,
+  "minOrderValue": 400.00,
+  "locationScope": "GLOBAL",
+  "serviceTypeCode": "AIRPORT",
+  "expiryDate": "2026-11-30T23:59:59.000Z",
+  "usageLimit": 1000,
+  "maxUsagePerUser": 1
+}
+```
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code added successfully",
+  "data": {
+    "id": "promo_991824b",
+    "promoCode": "AIRPORT50",
+    "title": "Flat ₹50 Off Airport Rides",
+    "discountType": "FIXED",
+    "discountValue": 50.00,
+    "maxDiscountAmount": null,
+    "minOrderValue": 400.00,
+    "locationScope": "GLOBAL",
+    "serviceTypeCode": "AIRPORT",
+    "isActive": true,
+    "expiryDate": "2026-11-30T23:59:59.000Z",
+    "usageLimit": 1000,
+    "usedCount": 0,
+    "createdAt": "2026-03-01T10:05:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.2 Get All Promocodes
+
+`GET /v1/merchant/promotional/promocode/get-all`
+
+Retrieves a filterable, paginated list of promocodes.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Items per page. |
+| `search` | `string` | Optional | None | Free text string | Matches `promoCode` or `title`. |
+| `discountType` | `string` | Optional | `ALL` | `ALL`, `PERCENTAGE`, `FIXED` | Filters by discount calculation mode. |
+| `status` | `string` | Optional | `ALL` | `ALL`, `ACTIVE`, `INACTIVE`, `EXPIRED` | Filters lifecycle status. |
+| `serviceTypeCode` | `string` | Optional | None | `LOCAL`, `AIRPORT`, `RENTAL`, `OUTSTATION`, `PARCEL` | Filters by associated ride service. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code list fetched successfully",
+  "data": {
+    "promoCodes": [
+      {
+        "id": "promo_991823a",
+        "promoCode": "MONSOON20",
+        "title": "20% Monsoon Ride Discount",
+        "discountType": "PERCENTAGE",
+        "discountValue": 20.00,
+        "maxDiscountAmount": 100.00,
+        "minOrderValue": 250.00,
+        "status": "ACTIVE",
+        "usedCount": 42,
+        "usageLimit": 500,
+        "expiryDate": "2026-12-31T23:59:59.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 14,
+      "totalPages": 2
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Get Promocode Details
+
+`GET /v1/merchant/promotional/promocode/details`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | Conditional | Promo code UUID (e.g. `?id=promo_991823a`). Required if `promoCode` is omitted. |
+| `promoCode` | `string` | Conditional | Promo code string (e.g. `?promoCode=MONSOON20`). Required if `id` is omitted. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code details fetched successfully",
+  "data": {
+    "id": "promo_991823a",
+    "promoCode": "MONSOON20",
+    "title": "20% Monsoon Ride Discount",
+    "description": "Save 20% on city rides up to ₹100",
+    "discountType": "PERCENTAGE",
+    "discountValue": 20.00,
+    "maxDiscountAmount": 100.00,
+    "minOrderValue": 250.00,
+    "locationScope": "CITY",
+    "cityId": "city_delhi_01",
+    "serviceTypeCode": "LOCAL",
+    "isActive": true,
+    "expiryDate": "2026-12-31T23:59:59.000Z",
+    "usageLimit": 500,
+    "usedCount": 42,
+    "createdAt": "2026-03-01T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.4 Update Promocode
+
+`PUT /v1/merchant/promotional/promocode/update`
+
+Updates metadata, expiry, limits, or scopes of an existing promocode.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid promo code UUID | Identifier of promo to update. |
+| `title` | `string` | Optional | Non-empty string | Updated campaign title. |
+| `discountValue` | `number` | Optional | Number > `0` | Updated discount rate or flat amount. |
+| `maxDiscountAmount` | `number` | Optional | Number > `0` | Ceiling amount. |
+| `usageLimit` | `integer` | Optional | Integer > `0` | New redemption limit. |
+| `expiryDate` | `string` | Optional | Future ISO date | Extended validity date. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "promo_991823a",
+  "title": "25% Extended Monsoon Offer",
+  "discountValue": 25,
+  "maxDiscountAmount": 120.00,
+  "usageLimit": 800,
+  "expiryDate": "2027-01-31T23:59:59.000Z"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code updated successfully",
+  "data": {
+    "id": "promo_991823a",
+    "promoCode": "MONSOON20",
+    "title": "25% Extended Monsoon Offer",
+    "discountType": "PERCENTAGE",
+    "discountValue": 25.00,
+    "maxDiscountAmount": 120.00,
+    "usageLimit": 800,
+    "expiryDate": "2027-01-31T23:59:59.000Z"
+  }
+}
+```
+
+---
+
+### 1.5 Change Promocode Status
+
+`PATCH /v1/merchant/promotional/promocode/change-status`
+
+Enables or disables a promo code immediately without modifying expiration dates.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid promo code UUID | Identifier of target promo code. |
+| `isActive` | `boolean` | **Required** | `true` or `false` | Active visibility status. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "promo_991823a",
+  "isActive": false
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code status updated successfully",
+  "data": {
+    "id": "promo_991823a",
+    "isActive": false
+  }
+}
+```
+
+---
+
+### 1.6 Delete Promocode
+
+`DELETE /v1/merchant/promotional/promocode/delete`
+
+Deletes an existing promotional voucher.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid promo code UUID | Identifier of promo to delete. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "promo_991823a"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code deleted successfully",
+  "data": null
+}
+```
+
+---
+
+## 2. Personal Coupons Engine (`/coupon`)
+
+Coupons are distinct from public promocodes; they represent direct, single-use vouchers issued specifically to designated passenger profiles.
+
+### 2.1 Create Coupon
+
+`POST /v1/merchant/promotional/coupon/create`
+
+Issues a targeted personal coupon to an individual passenger profile.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `passengerId` | `string` | **Required** | Valid PassengerProfile UUID | Recipient passenger identifier. |
+| `title` | `string` | **Required** | Trimmed, non-empty | Coupon display title. |
+| `description` | `string` | Optional | String | Terms or explanatory note. |
+| `discountValue` | `number` | **Required** | Non-negative number | Flat monetary discount value in INR. |
+| `expiryDate` | `string` | **Required** | Future ISO 8601 date | Voucher expiration timestamp. |
+| `couponCode` | `string` | Optional | Alphanumeric (Auto-generated `CPN-XXXXXX` if omitted) | Unique coupon code string. |
+
+#### Request Body Preview
+
+```json
+{
+  "passengerId": "pass_9921401",
+  "title": "Welcome Back Special",
+  "description": "Flat ₹75 discount on your next ride",
+  "discountValue": 75.00,
+  "expiryDate": "2026-06-30T23:59:59.000Z",
+  "couponCode": "CPN-WELCOME75"
+}
+```
+
+#### Business Logic
+- Verifies that passenger exists and belongs to the ecosystem. Returns `400 Bad Request` if passenger not found.
+- If `couponCode` is provided, ensures uniqueness across all tenant coupons.
+- If `couponCode` is omitted, auto-generates a secure 6-character random hex code prefixed with `CPN-`.
+- Writes an admin audit log entry (`COUPON_CREATE`).
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Coupon created successfully",
+  "data": {
+    "id": "cpn_881920",
+    "couponCode": "CPN-WELCOME75",
+    "title": "Welcome Back Special",
+    "description": "Flat ₹75 discount on your next ride",
+    "discountValue": 75.00,
+    "passengerId": "pass_9921401",
+    "isUsed": false,
+    "usedAt": null,
+    "expiryDate": "2026-06-30T23:59:59.000Z",
+    "status": "ACTIVE",
+    "passenger": {
+      "id": "pass_9921401",
+      "user": {
+        "fullName": "Amit Verma",
+        "email": "amit.verma@example.com",
+        "phoneNumber": "+919811002233"
+      }
+    }
+  }
+}
+```
+
+---
+
+### 2.2 List Coupons
+
+`GET /v1/merchant/promotional/coupon/list`
+
+Retrieves a paginated, filterable list of personal coupons issued under this merchant tenant.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Records per page. |
+| `search` | `string` | Optional | None | Free text string | Matches `couponCode`, `title`, or recipient `fullName`, `email`, `phoneNo`. |
+| `status` | `string` | Optional | None | `ACTIVE`, `USED`, `EXPIRED` | Filter by voucher lifecycle. |
+| `customerId` | `string` | Optional | None | Passenger UUID | Filter vouchers for a specific passenger. |
+| `fromDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Lower bound creation date filter. |
+| `toDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Upper bound creation date filter. |
+
+#### Business Logic
+- Dynamically resolves `status`:
+  - `USED`: `isUsed = true`.
+  - `ACTIVE`: `isUsed = false` AND `expiryDate >= NOW`.
+  - `EXPIRED`: `isUsed = false` AND `expiryDate < NOW`.
+- Eagerly loads recipient passenger and user profiles.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Coupons retrieved successfully",
+  "data": {
+    "records": [
+      {
+        "id": "cpn_881920",
+        "couponCode": "CPN-WELCOME75",
+        "title": "Welcome Back Special",
+        "description": "Flat ₹75 discount on your next ride",
+        "discountValue": 75.00,
+        "passengerId": "pass_9921401",
+        "isUsed": false,
+        "usedAt": null,
+        "expiryDate": "2026-06-30T23:59:59.000Z",
+        "status": "ACTIVE",
+        "passenger": {
+          "id": "pass_9921401",
+          "user": {
+            "fullName": "Amit Verma",
+            "email": "amit.verma@example.com",
+            "phoneNumber": "+919811002233"
+          }
+        }
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2.3 Coupon History List
+
+`GET /v1/merchant/promotional/coupon/history-list`
+
+Retrieves an audit ledger of historical coupon redemption transactions with passenger details.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Logs per page. |
+| `search` | `string` | Optional | None | Free text string | Matches coupon code or recipient name. |
+| `status` | `string` | Optional | None | `ACTIVE`, `USED`, `EXPIRED` | Status filter. |
+
+#### Business Logic
+- Mirrors `listCouponsHelper` with dedicated history message headers for accounting reconciliation.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Coupon history logs fetched successfully",
+  "data": {
+    "records": [
+      {
+        "id": "cpn_881919",
+        "couponCode": "CPN-APOLOGY50",
+        "title": "Service Recovery Voucher",
+        "discountValue": 50.00,
+        "passengerId": "pass_9921401",
+        "isUsed": true,
+        "usedAt": "2026-02-28T18:45:00.000Z",
+        "status": "USED",
+        "passenger": {
+          "id": "pass_9921401",
+          "user": {
+            "fullName": "Amit Verma",
+            "email": "amit.verma@example.com",
+            "phoneNumber": "+919811002233"
+          }
+        }
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2.4 Get Coupon Details
+
+`GET /v1/merchant/promotional/coupon/details/:id`
+
+Retrieves complete details of a single personal coupon including recipient contact information.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | UUID string | Identifier of the coupon (`coupon.id`). |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Looks up coupon matching `id` and `merchantId`. Returns `400 Bad Request` if missing.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Coupon details retrieved successfully",
+  "data": {
+    "id": "cpn_881920",
+    "couponCode": "CPN-WELCOME75",
+    "title": "Welcome Back Special",
+    "description": "Flat ₹75 discount on your next ride",
+    "discountValue": 75.00,
+    "passengerId": "pass_9921401",
+    "isUsed": false,
+    "usedAt": null,
+    "expiryDate": "2026-06-30T23:59:59.000Z",
+    "status": "ACTIVE",
+    "passenger": {
+      "id": "pass_9921401",
+      "user": {
+        "fullName": "Amit Verma",
+        "email": "amit.verma@example.com",
+        "phoneNumber": "+919811002233"
+      }
+    }
+  }
+}
+```
+
+---
+
+### 2.5 Update Coupon
+
+`PATCH /v1/merchant/promotional/coupon/update/:id`
+
+Updates metadata, discount value, expiration date, or usage state of an existing coupon.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | UUID string | Identifier of the coupon to update. |
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | Optional | Non-empty string | Updated voucher title. |
+| `description` | `string` | Optional | String or `null` | Updated terms. |
+| `discountValue` | `number` | Optional | Non-negative number | Updated monetary deduction. |
+| `expiryDate` | `string` | Optional | Future ISO date | Extended validity timestamp. |
+| `isUsed` | `boolean` | Optional | `true` or `false` | Manual redemption status override. |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Welcome Back Premium Voucher",
+  "discountValue": 100.00,
+  "expiryDate": "2026-07-31T23:59:59.000Z"
+}
+```
+
+#### Business Logic
+- Verifies existence and tenant isolation of the coupon.
+- Updates database row and writes an audit entry (`COUPON_UPDATE`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Coupon updated successfully",
+  "data": {
+    "id": "cpn_881920",
+    "couponCode": "CPN-WELCOME75",
+    "title": "Welcome Back Premium Voucher",
+    "description": "Flat ₹75 discount on your next ride",
+    "discountValue": 100.00,
+    "passengerId": "pass_9921401",
+    "isUsed": false,
+    "usedAt": null,
+    "expiryDate": "2026-07-31T23:59:59.000Z",
+    "status": "ACTIVE"
+  }
+}
+```
+
+---
+
+### 2.6 Delete Coupon
+
+`DELETE /v1/merchant/promotional/coupon/delete/:id`
+
+Permanently revokes and removes a personal coupon.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | UUID string | Identifier of the coupon to delete. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no query parameters and no request body.
+
+#### Business Logic
+- Verifies existence and tenant isolation of the coupon.
+- Deletes row from `Coupon` and logs audit entry (`COUPON_DELETE`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Coupon deleted successfully",
+  "data": null
+}
+```
+
+---
+
+### 2.7 Get My Coupons by Passenger ID
+
+`GET /v1/merchant/promotional/coupon/my-coupons/:passengerId`
+
+Retrieves all active, unexpired, and unredeemed coupons currently held by a specific passenger.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `passengerId` | `string` | **Required** | PassengerProfile UUID | Target passenger identifier. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Queries coupons matching `merchantId`, `passengerId`, `isUsed: false`, and `expiryDate >= NOW`.
+- Returns formatted coupons ordered descending by `createdAt`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "My coupons retrieved successfully",
+  "data": [
+    {
+      "id": "cpn_881920",
+      "couponCode": "CPN-WELCOME75",
+      "title": "Welcome Back Premium Voucher",
+      "discountValue": 100.00,
+      "passengerId": "pass_9921401",
+      "isUsed": false,
+      "expiryDate": "2026-07-31T23:59:59.000Z",
+      "status": "ACTIVE"
+    }
+  ]
+}
+```
+
+---
+
+## 3. Referral Programs Engine (`/referral`)
+
+### 3.1 Get Referral Settings
+
+`GET /v1/merchant/promotional/referral/settings`
+
+Returns current reward bonus rules for both `RIDER` and `DRIVER` referral programs.
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Referral settings fetched successfully",
+  "data": {
+    "rider": {
+      "referralType": "RIDER",
+      "referrerBonusCoins": 50,
+      "refereeBonusCoins": 25,
+      "minRidesForActivation": 1,
+      "maxReferralsPerUser": 10,
+      "isEnabled": true
+    },
+    "driver": {
+      "referralType": "DRIVER",
+      "referrerBonusCoins": 500,
+      "refereeBonusCoins": 250,
+      "minRidesForActivation": 10,
+      "maxReferralsPerUser": 5,
+      "isEnabled": true
+    }
+  }
+}
+```
+
+---
+
+### 3.2 Update Referral Settings
+
+`PUT /v1/merchant/promotional/referral/update-settings`
+
+#### Multi-Variant Breakdown (Rule 10 Mandate)
+
+---
+
+#### Variant A: `RIDER` Referral Configuration
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `referralType` | `string` | **Required** | Must be `"RIDER"` | Rider-to-rider referral program. |
+| `referrerBonusCoins` | `integer` | **Required** | Integer >= `0` | Coins rewarded to inviter upon completion. |
+| `refereeBonusCoins` | `integer` | **Required** | Integer >= `0` | Welcome bonus coins given to invitee. |
+| `minRidesForActivation` | `integer` | **Required** | Integer >= `1` | Rides the invitee must finish before payout. |
+| `maxReferralsPerUser` | `integer` | **Required** | Integer >= `1` | Lifetime inviter reward limit. |
+| `isEnabled` | `boolean` | **Required** | `true` or `false` | Program operational status. |
+
+##### Request Body Preview
+
+```json
+{
+  "referralType": "RIDER",
+  "referrerBonusCoins": 50,
+  "refereeBonusCoins": 25,
+  "minRidesForActivation": 1,
+  "maxReferralsPerUser": 10,
+  "isEnabled": true
+}
+```
+
+##### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Referral settings updated successfully",
+  "data": {
+    "referralType": "RIDER",
+    "referrerBonusCoins": 50,
+    "refereeBonusCoins": 25,
+    "minRidesForActivation": 1,
+    "maxReferralsPerUser": 10,
+    "isEnabled": true
+  }
+}
+```
+
+---
+
+#### Variant B: `DRIVER` Referral Configuration
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `referralType` | `string` | **Required** | Must be `"DRIVER"` | Driver-to-driver referral program. |
+| `referrerBonusCoins` | `integer` | **Required** | Integer >= `0` | Bonus coins credited to referring driver. |
+| `refereeBonusCoins` | `integer` | **Required** | Integer >= `0` | Welcome bonus credited to newly onboarded driver. |
+| `minRidesForActivation` | `integer` | **Required** | Integer >= `1` | Mandatory completed trips before unlock. |
+| `maxReferralsPerUser` | `integer` | **Required** | Integer >= `1` | Max active referral allowances. |
+| `isEnabled` | `boolean` | **Required** | `true` or `false` | Driver program status. |
+
+##### Request Body Preview
+
+```json
+{
+  "referralType": "DRIVER",
+  "referrerBonusCoins": 500,
+  "refereeBonusCoins": 250,
+  "minRidesForActivation": 10,
+  "maxReferralsPerUser": 5,
+  "isEnabled": true
+}
+```
+
+##### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Referral settings updated successfully",
+  "data": {
+    "referralType": "DRIVER",
+    "referrerBonusCoins": 500,
+    "refereeBonusCoins": 250,
+    "minRidesForActivation": 10,
+    "maxReferralsPerUser": 5,
+    "isEnabled": true
+  }
+}
+```
+
+---
+
+### 3.3 Get Referral Usage History
+
+`GET /v1/merchant/promotional/referral/usage-history`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Items per page. |
+| `referralType` | `string` | Optional | `ALL` | `ALL`, `RIDER`, `DRIVER` | Filters by referral track. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Referral history fetched successfully",
+  "data": {
+    "records": [
+      {
+        "id": "ref_991823",
+        "referralType": "RIDER",
+        "referrerName": "Rahul Sharma",
+        "refereeName": "Suresh Gupta",
+        "bonusCoinsAwarded": 50,
+        "completedTripsCount": 1,
+        "status": "COMPLETED",
+        "createdAt": "2026-02-27T10:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+## 4. App Marketing Banners (`/banner`)
+
+### 4.1 Create Banner
+
+`POST /v1/merchant/promotional/banner/create`
+
+Provisions a new carousel banner graphic for rider or driver mobile applications.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Non-empty string | Banner campaign title. |
+| `imageUrl` | `string` | **Required** | Valid URL | Public CDN URL of banner image asset. |
+| `redirectUrl` | `string` | Optional | Valid URL | Deep link or web destination when tapped. |
+| `appTarget` | `string` | **Required** | `"RIDER"`, `"DRIVER"` | Mobile app audience target. |
+| `position` | `string` | **Required** | String (e.g. `"TOP"`, `"MIDDLE"`, `"1"`) | Carousel position slot. |
+| `startsAt` | `string` | Optional | ISO date | Future start timestamp. |
+| `endsAt` | `string` | Optional | ISO date | Automatic expiry timestamp. |
+| `isActive` | `boolean` | Optional | Default `true` | Visibility toggle. |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Weekend 20% Cashback Festival",
+  "imageUrl": "https://cdn.rideswift.com/banners/weekend_cashback_2026.png",
+  "redirectUrl": "rideswift://promos/weekend20",
+  "appTarget": "RIDER",
+  "position": "TOP",
+  "startsAt": "2026-03-06T00:00:00.000Z",
+  "endsAt": "2026-03-08T23:59:59.000Z",
+  "isActive": true
+}
+```
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Banner added successfully",
+  "data": {
+    "id": "ban_881923",
+    "title": "Weekend 20% Cashback Festival",
+    "imageUrl": "https://cdn.rideswift.com/banners/weekend_cashback_2026.png",
+    "redirectUrl": "rideswift://promos/weekend20",
+    "appTarget": "RIDER",
+    "position": "TOP",
+    "isActive": true,
+    "status": "UPCOMING",
+    "startsAt": "2026-03-06T00:00:00.000Z",
+    "endsAt": "2026-03-08T23:59:59.000Z",
+    "createdAt": "2026-03-01T13:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 4.2 List All Banners
+
+`GET /v1/merchant/promotional/banner/get-all`
+
+Retrieves a paginated list of banners with audience filtering and lifecycle status resolution.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Banners per page. |
+| `search` | `string` | Optional | None | Free text string | Matches `title` or `position`. |
+| `appTarget` | `string` | Optional | None | `RIDER`, `DRIVER` | Audience filter. |
+| `isActive` | `string` | Optional | None | `true`, `false` | Raw active state filter. |
+| `displayStatus` | `string` | Optional | None | `UPCOMING`, `RUNNING`, `EXPIRED`, `DISABLED` | Lifecycle state filter. |
+
+#### Business Logic
+- Evaluates banner dates dynamically:
+  - If `isActive = false`, computed status is `DISABLED`.
+  - If `startsAt > NOW`, computed status is `UPCOMING`.
+  - If `endsAt < NOW`, computed status is `EXPIRED`.
+  - Otherwise, computed status is `ACTIVE`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Banner list fetched successfully",
+  "data": {
+    "banners": [
+      {
+        "id": "ban_881923",
+        "title": "Weekend 20% Cashback Festival",
+        "imageUrl": "https://cdn.rideswift.com/banners/weekend_cashback_2026.png",
+        "redirectUrl": "rideswift://promos/weekend20",
+        "appTarget": "RIDER",
+        "position": "TOP",
+        "isActive": true,
+        "status": "UPCOMING",
+        "startsAt": "2026-03-06T00:00:00.000Z",
+        "endsAt": "2026-03-08T23:59:59.000Z",
+        "createdAt": "2026-03-01T13:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 4.3 Get Banner Details
+
+`GET /v1/merchant/promotional/banner/details`
+
+Fetches complete specifications and click-through redirect destinations for a specific banner.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Banner UUID | Identifier of the banner (`?id=ban_881923`). |
+
+#### Business Logic
+- Scopes search to `merchantId`. Returns `404 Not Found` if missing.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Banner details fetched successfully",
+  "data": {
+    "id": "ban_881923",
+    "title": "Weekend 20% Cashback Festival",
+    "imageUrl": "https://cdn.rideswift.com/banners/weekend_cashback_2026.png",
+    "redirectUrl": "rideswift://promos/weekend20",
+    "appTarget": "RIDER",
+    "position": "TOP",
+    "isActive": true,
+    "status": "UPCOMING",
+    "startsAt": "2026-03-06T00:00:00.000Z",
+    "endsAt": "2026-03-08T23:59:59.000Z",
+    "createdAt": "2026-03-01T13:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 4.4 Update Banner
+
+`PUT /v1/merchant/promotional/banner/update`
+
+Updates image asset, deep link URL, position rank, or audience target of an existing banner.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid banner UUID | Target banner identifier. |
+| `title` | `string` | Optional | Non-empty string | Updated campaign title. |
+| `imageUrl` | `string` | Optional | Valid URL string | Updated image asset CDN URL. |
+| `redirectUrl` | `string` | Optional | Valid URL string | Updated click-through deep link. |
+| `appTarget` | `string` | Optional | `"RIDER"`, `"DRIVER"` | Target mobile audience. |
+| `position` | `string` | Optional | String | Updated slot position. |
+| `startsAt` | `string` | Optional | ISO date | Revised schedule start. |
+| `endsAt` | `string` | Optional | ISO date | Revised schedule end. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "ban_881923",
+  "title": "Spring Carnival Mega Cashback",
+  "imageUrl": "https://cdn.rideswift.com/banners/spring_carnival_2026.png",
+  "redirectUrl": "rideswift://promos/spring_carnival"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Banner updated successfully",
+  "data": {
+    "id": "ban_881923",
+    "title": "Spring Carnival Mega Cashback",
+    "imageUrl": "https://cdn.rideswift.com/banners/spring_carnival_2026.png",
+    "redirectUrl": "rideswift://promos/spring_carnival",
+    "appTarget": "RIDER",
+    "position": "TOP",
+    "isActive": true,
+    "status": "UPCOMING"
+  }
+}
+```
+
+---
+
+### 4.5 Change Banner Status
+
+`PATCH /v1/merchant/promotional/banner/change-status`
+
+Quickly pauses or reactivates a banner without modifying campaign date schedules.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid banner UUID | Target banner identifier. |
+| `isActive` | `boolean` | **Required** | `true` or `false` | Updated active visibility flag. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "ban_881923",
+  "isActive": false
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Banner status updated successfully",
+  "data": {
+    "id": "ban_881923",
+    "isActive": false,
+    "status": "DISABLED"
+  }
+}
+```
+
+---
+
+### 4.6 Delete Banner
+
+`DELETE /v1/merchant/promotional/banner/delete`
+
+Permanently removes a banner asset from the mobile carousel.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid banner UUID | Target banner identifier. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "ban_881923"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Banner deleted successfully",
+  "data": null
+}
+```
+
+---
+
+## 5. Customer Loyalty Rewards (`/reward`)
+
+### 5.1 Get Reward Settings
+
+`GET /v1/merchant/promotional/reward/settings`
+
+Fetches the current loyalty coin valuation and redemption caps for the calling tenant.
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Reward settings fetched successfully",
+  "data": {
+    "coinsPerRupee": 10,
+    "maxCoinsPerApply": 500,
+    "maxCoinsPerDay": 2000,
+    "maxDiscountPercentPerApply": 20.0
+  }
+}
+```
+
+---
+
+### 5.2 Update Reward Settings
+
+`PUT /v1/merchant/promotional/reward/update-settings`
+
+Configures the loyalty coin conversion rate and per-trip checkout redemption boundaries.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `coinsPerRupee` | `integer` | **Required** | Integer >= `1` | How many coins equate to ₹1 INR discount. |
+| `maxCoinsPerApply` | `integer` | **Required** | Integer >= `1` | Max coins redeemable in a single ride checkout. |
+| `maxCoinsPerDay` | `integer` | **Required** | Integer >= `1` | Max coins redeemable by a passenger per day. |
+| `maxDiscountPercentPerApply` | `number` | **Required** | Range: `1.0` to `100.0` | Maximum fare percentage payable using coins. |
+
+#### Request Body Preview
+
+```json
+{
+  "coinsPerRupee": 10,
+  "maxCoinsPerApply": 500,
+  "maxCoinsPerDay": 2000,
+  "maxDiscountPercentPerApply": 20.0
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Reward settings updated successfully",
+  "data": {
+    "coinsPerRupee": 10,
+    "maxCoinsPerApply": 500,
+    "maxCoinsPerDay": 2000,
+    "maxDiscountPercentPerApply": 20.0
+  }
+}
+```
+
+---
+
+### 5.3 Get Reward History
+
+`GET /v1/merchant/promotional/reward/history`
+
+Retrieves an audit ledger of customer coin credits, burn deductions, and trip redemptions.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Logs per page. |
+| `userId` | `string` | Optional | None | User UID | Filter coin events for a specific user. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Reward history fetched successfully",
+  "data": {
+    "records": [
+      {
+        "id": "rwd_tx_112233",
+        "userId": "usr_cust_991823",
+        "type": "EARNED",
+        "coins": 50,
+        "description": "Milestone Completion: First 50 Rides",
+        "createdAt": "2026-03-01T12:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 20,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+## 6. Milestone Campaigns (`/milestone`)
+
+Gamified achievement engine that automatically credits bonus reward coins to riders or drivers when they cross designated completed ride counts.
+
+### 6.1 Create Milestone Rule
+
+`POST /v1/merchant/promotional/milestone/create`
+
+Provisions a new behavioral milestone reward rule.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `name` | `string` | **Required** | Trimmed, non-empty | Milestone campaign name. |
+| `ownerType` | `string` | **Required** | `"USER"` or `"DRIVER"` | Target user segment. |
+| `metricType` | `string` | **Required** | Must be `"COMPLETED_RIDES"` | Evaluation metric. |
+| `threshold` | `integer` | **Required** | Integer >= `1` | Target ride count required to unlock award. |
+| `coins` | `integer` | **Required** | Integer >= `0` | Reward coins credited upon completion. |
+| `duration` | `integer` | Optional | Integer >= `0` (Default: `0` for indefinite) | Timeframe window in days. |
+| `isActive` | `boolean` | Optional | Default `true` | Active evaluation toggle. |
+
+#### Request Body Preview
+
+```json
+{
+  "name": "Century Club: 100 Completed Rides",
+  "ownerType": "USER",
+  "metricType": "COMPLETED_RIDES",
+  "threshold": 100,
+  "coins": 1000,
+  "duration": 0,
+  "isActive": true
+}
+```
+
+#### Business Logic
+- Normalizes `ownerType` and `metricType` to uppercase.
+- Saves rule in `AdminMilestoneRule` scoped to `merchantId`.
+- Logs audit entry (`CREATE_MILESTONE_RULE`).
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Milestone rule created successfully",
+  "data": {
+    "id": "mls_rule_991823",
+    "name": "Century Club: 100 Completed Rides",
+    "ownerType": "USER",
+    "metricType": "COMPLETED_RIDES",
+    "threshold": 100,
+    "coins": 1000,
+    "duration": 0,
+    "isActive": true,
+    "createdAt": "2026-03-01T13:30:00.000Z",
+    "updatedAt": "2026-03-01T13:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 6.2 List Milestone Rules
+
+`GET /v1/merchant/promotional/milestone/list`
+
+Retrieves all configured milestone achievement rules.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Rules per page. |
+| `ownerType` | `string` | Optional | None | `USER`, `DRIVER` | Audience track filter. |
+| `metricType` | `string` | Optional | None | `COMPLETED_RIDES` | Metric filter. |
+| `isActive` | `boolean` | Optional | None | `true`, `false` | Active state filter. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Milestone rule list fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "mls_rule_991823",
+        "name": "Century Club: 100 Completed Rides",
+        "ownerType": "USER",
+        "metricType": "COMPLETED_RIDES",
+        "threshold": 100,
+        "coins": 1000,
+        "duration": 0,
+        "isActive": true,
+        "createdAt": "2026-03-01T13:30:00.000Z",
+        "updatedAt": "2026-03-01T13:30:00.000Z"
+      }
+    ],
+    "total": 1,
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 6.3 Get Milestone Details
+
+`GET /v1/merchant/promotional/milestone/details/:id`
+
+Retrieves specifications, threshold numbers, and reward coins for a single milestone rule.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Milestone rule UUID | Identifier of the target milestone rule. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Confirms rule exists under `merchantId`. Returns `400 Bad Request` if missing.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Milestone rule details fetched successfully",
+  "data": {
+    "id": "mls_rule_991823",
+    "name": "Century Club: 100 Completed Rides",
+    "ownerType": "USER",
+    "metricType": "COMPLETED_RIDES",
+    "threshold": 100,
+    "coins": 1000,
+    "duration": 0,
+    "isActive": true,
+    "createdAt": "2026-03-01T13:30:00.000Z",
+    "updatedAt": "2026-03-01T13:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 6.4 Update Milestone Rule
+
+`PUT /v1/merchant/promotional/milestone/update`
+
+Updates name, threshold target, reward coins, or timeframe duration of an existing milestone.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid milestone rule UUID | Identifier of rule to modify. |
+| `name` | `string` | Optional | Non-empty string | Updated campaign name. |
+| `threshold` | `integer` | Optional | Integer >= `1` | Updated ride count threshold. |
+| `coins` | `integer` | Optional | Integer >= `0` | Updated coin reward. |
+| `duration` | `integer` | Optional | Integer >= `0` | Updated duration window in days. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "mls_rule_991823",
+  "name": "Century Club: 100 Rides (Super Rewards)",
+  "threshold": 100,
+  "coins": 1200
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Milestone rule updated successfully",
+  "data": {
+    "id": "mls_rule_991823",
+    "name": "Century Club: 100 Rides (Super Rewards)",
+    "ownerType": "USER",
+    "metricType": "COMPLETED_RIDES",
+    "threshold": 100,
+    "coins": 1200,
+    "duration": 0,
+    "isActive": true
+  }
+}
+```
+
+---
+
+### 6.5 Update Milestone Status
+
+`PATCH /v1/merchant/promotional/milestone/status/:id`
+
+Toggles the active state of a milestone rule.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Milestone rule UUID | Identifier of rule to toggle. |
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `isActive` | `boolean` | **Required** | `true` or `false` | Updated status flag. |
+
+#### Request Body Preview
+
+```json
+{
+  "isActive": false
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Milestone rule status updated successfully",
+  "data": {
+    "id": "mls_rule_991823",
+    "isActive": false
+  }
+}
+```
+
+---
+
+### 6.6 Delete Milestone Rule
+
+`DELETE /v1/merchant/promotional/milestone/delete`
+
+Permanently deletes an unneeded milestone rule.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid milestone rule UUID | Identifier of rule to delete. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "mls_rule_991823"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Milestone rule deleted successfully",
+  "data": null
+}
+```
+
+---
+
+### 6.7 Milestone Global Achievement History
+
+`GET /v1/merchant/promotional/milestone/history`
+
+Retrieves a global audit ledger of passenger and driver milestone unlocks and rewarded coin payouts.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Logs per page. |
+| `ownerType` | `string` | Optional | None | `USER`, `DRIVER` | Segment filter. |
+| `search` | `string` | Optional | None | Free text string | Matches user name or milestone name. |
+| `fromDate` | `string` | Optional | None | ISO date | Lower bound date. |
+| `toDate` | `string` | Optional | None | ISO date | Upper bound date. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Milestone history logs fetched successfully",
+  "data": {
+    "records": [
+      {
+        "id": "mls_achieve_1001",
+        "milestoneRuleId": "mls_rule_991823",
+        "ruleName": "Century Club: 100 Completed Rides",
+        "userId": "usr_cust_991823",
+        "userName": "Amit Verma",
+        "ownerType": "USER",
+        "completedTrips": 100,
+        "rewardCoinsCredited": 1000,
+        "achievedAt": "2026-03-01T12:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 6.8 Milestone Usage History by Rule ID
+
+`GET /v1/merchant/promotional/milestone/usage-history/:milestoneId`
+
+Fetches user-by-user completion and reward distribution records specifically for a designated milestone rule.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `milestoneId` | `string` | **Required** | Milestone rule UUID | Target milestone identifier. |
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Items per page. |
+| `userId` | `string` | Optional | None | User UID | Filter unlocks by a specific user. |
+| `search` | `string` | Optional | None | Free text | Search passenger or driver name. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Milestone history logs fetched successfully",
+  "data": {
+    "records": [
+      {
+        "id": "mls_achieve_1001",
+        "milestoneRuleId": "mls_rule_991823",
+        "ruleName": "Century Club: 100 Completed Rides",
+        "userId": "usr_cust_991823",
+        "userName": "Amit Verma",
+        "ownerType": "USER",
+        "completedTrips": 100,
+        "rewardCoinsCredited": 1000,
+        "achievedAt": "2026-03-01T12:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```

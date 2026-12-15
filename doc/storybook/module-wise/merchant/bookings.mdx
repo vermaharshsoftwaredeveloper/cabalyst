@@ -1,0 +1,830 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Bookings" />
+
+# Merchant Trips & Dispatch Operations
+
+## Module Overview
+
+The **Merchant Trips (Bookings)** module provides complete dispatcher command and control for a SaaS Merchant tenant's ride operations. It covers manual ride booking creation across all 5 trip categories, real-time driver dispatching, status lifecycle progressions, cancellation management with automated fee handling, scheduled ride reservations, ExcelJS spreadsheet generation, and driver availability discovery.
+
+---
+
+## Architectural & Dispatch Rules
+
+1. **Multi-Tenant Scoping**: All trip queries and operations are strictly scoped to `where: { merchantId }`. Dispatchers can only interact with trips initiated within their merchant domain.
+2. **Feature-Gated Access**: The merchant must have at least one active ride feature enabled (`LOCAL_RIDE`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`, `SCHEDULED_BOOKING`).
+3. **Dispatcher Manual Booking**: Supports manual call-center or walk-in customer booking for all 5 service categories (`NORMAL`, `RENTAL`, `OUTSTATION`, `PARCEL`, `AIRPORT`).
+4. **Advance Deposit Whitelist**: Per business rules, advance booking deposits (`advanceAmount`, `advancePaidAmount`, `advancePaymentMethod`) are strictly restricted to `["RENTAL", "OUTSTATION", "AIRPORT"]`. If supplied on `NORMAL` or `PARCEL`, the backend rejects the request with a 400 validation error.
+5. **Strict Ride Status Lifecycle**:
+   - `SEARCHING`: Awaiting driver discovery.
+   - `WAITING`: Driver dispatched, arriving at pickup point.
+   - `ACCEPTED`: Driver confirmed booking.
+   - `ARRIVED`: Driver arrived at passenger pickup location.
+   - `IN_PROGRESS`: Trip started with OTP / meter running.
+   - `COMPLETED`: Destination reached and payment settled.
+   - `CANCELED`: Trip aborted by rider, driver, or merchant dispatcher.
+   - `NO_DRIVER_FOUND`: Broadcast timeout expired without driver acceptance.
+   - `SCHEDULED` / `SCHEDULED_CONFIRMED`: Future booking reservation.
+
+---
+
+## Role & Web Access Permissions
+
+All endpoints in this module are protected by:
+- `authMiddleware` (Valid Bearer JWT)
+- `requireActiveAccount()`
+- `requireMerchantAdmin(["MERCHANT_OWNER", "MERCHANT_ADMIN", "MERCHANT_STAFF"])`
+- `resolveMerchantContext({ requireContext: true })`
+- `requireMerchantWebAccess()`
+- `requireAnyMerchantFeature(["LOCAL_RIDE", "RENTAL", "OUTSTATION", "AIRPORT", "PARCEL", "SCHEDULED_BOOKING"])`
+
+---
+
+## Exhaustive API Specifications
+
+### 1. Get All Bookings (Trip Master Ledger)
+
+Retrieves a paginated list of fleet trips with comprehensive filtering across status, ride category, driver assignment, date intervals, and multi-key search.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/bookings/get-all`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | `1+` | Pagination page number. |
+| `limit` | `Integer` | No | `10` | `1 - 100` | Trips per page. |
+| `search` | `String` | No | `""` | Text | Matches bookingId, displayId, rider name/phone, driver name/phone, vehicle plate. |
+| `type` | `String` | No | `ALL` | `ALL`, `NORMAL`, `RENTAL`, `OUTSTATION`, `PARCEL`, `AIRPORT` | Ride service category. |
+| `status` | `String` | No | `ALL` | `ALL`, `SEARCHING`, `WAITING`, `ACCEPTED`, `ARRIVED`, `IN_PROGRESS`, `COMPLETED`, `CANCELED`, `NO_DRIVER_FOUND`, `SCHEDULED`, `SCHEDULED_CONFIRMED` | Ride status filter. |
+| `assigned` | `String` | No | `ALL` | `ALL`, `YES`, `NO` | Filters whether a driver has been bound to the trip. |
+| `fromDate` | `ISO Date` | No | `undefined` | Date string | Filter trips created on or after this date. |
+| `toDate` | `ISO Date` | No | `undefined` | Date string | Filter trips created on or before this date. |
+| `sortBy` | `String` | No | `createdAt` | `createdAt`, `scheduledAt`, `fare` | Sort column. |
+| `sortOrder`| `String` | No | `desc` | `asc`, `desc` | Sort direction. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Bookings fetched successfully",
+  "data": {
+    "items": [
+      {
+        "bookingId": "TRIP_1726912300000_a1b2c3d4",
+        "displayId": "TRP99123000",
+        "bookingType": "NORMAL",
+        "status": "IN_PROGRESS",
+        "fare": 240,
+        "finalFare": 240,
+        "currency": "INR",
+        "paymentMethod": "CASH",
+        "paymentStatus": "PENDING",
+        "pickupAddress": "Bandra Kurla Complex, Mumbai",
+        "dropAddress": "Chhatrapati Shivaji Maharaj Terminus, Mumbai",
+        "createdAt": "2026-09-21T10:00:00.000Z",
+        "scheduledAt": null,
+        "assigned": true,
+        "passenger": {
+          "passengerId": "pas-001-992",
+          "name": "Amit Shah",
+          "phone": "+919876543210"
+        },
+        "driver": {
+          "driverId": "drv-9821-4431-89ab",
+          "name": "Rajesh Kumar",
+          "phone": "+919123456789"
+        },
+        "vehicle": {
+          "vehicleId": "veh-101-99",
+          "plateNumber": "MH-02-CB-1234",
+          "model": "Honda City 2022"
+        }
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2. Get Scheduled Bookings
+
+Dedicated view retrieving advance-reserved bookings slated for future pickup.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/bookings/scheduled/get-all`
+
+#### Query Parameters
+- Supports identical filtering parameters as `/get-all` (`page`, `limit`, `search`, `type`, `status`).
+- Implicitly filters trips where `isScheduled === true` and sorts by `scheduledAt: "asc"`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Scheduled bookings fetched successfully",
+  "data": {
+    "items": [
+      {
+        "bookingId": "AIRPORT_1726914000000_e5f6g7h8",
+        "displayId": "AIR88124000",
+        "bookingType": "AIRPORT",
+        "status": "SCHEDULED_CONFIRMED",
+        "fare": 850,
+        "scheduledAt": "2026-09-22T04:30:00.000Z",
+        "pickupAddress": "Andheri West, Mumbai",
+        "dropAddress": "Terminal 2, Mumbai Airport",
+        "passenger": {
+          "name": "Priya Sharma",
+          "phone": "+919811223344"
+        },
+        "assigned": true,
+        "driver": {
+          "driverId": "drv-7712-8821-44ba",
+          "name": "Vikram Singh"
+        }
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 3. Get Booking Details Dossier
+
+Fetches the complete dossier of a single trip, including geospatial stop points, comprehensive pricing breakdown, advance payments, assigned driver profile, vehicle details, and active status logs.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/bookings/details`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String` | **Yes** | Booking ID or Display ID (also accepts `bookingId`). |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking details fetched successfully",
+  "data": {
+    "bookingId": "TRIP_1726912300000_a1b2c3d4",
+    "displayId": "TRP99123000",
+    "bookingType": "NORMAL",
+    "status": "IN_PROGRESS",
+    "pickupLocation": {
+      "address": "Bandra Kurla Complex, Mumbai",
+      "latitude": 19.0657,
+      "longitude": 72.8687
+    },
+    "dropLocation": {
+      "address": "Chhatrapati Shivaji Maharaj Terminus, Mumbai",
+      "latitude": 18.9402,
+      "longitude": 72.8356
+    },
+    "estimatedDistanceKm": 16.4,
+    "estimatedDurationMin": 42,
+    "fare": 240,
+    "pricingBreakdown": {
+      "baseFare": 50,
+      "distanceFare": 140,
+      "timeFare": 35,
+      "taxes": 15,
+      "totalFare": 240
+    },
+    "paymentMethod": "CASH",
+    "paymentStatus": "PENDING",
+    "passenger": {
+      "passengerId": "pas-001-992",
+      "name": "Amit Shah",
+      "phone": "+919876543210"
+    },
+    "driver": {
+      "driverId": "drv-9821-4431-89ab",
+      "name": "Rajesh Kumar",
+      "phone": "+919123456789",
+      "rating": 4.85
+    },
+    "vehicle": {
+      "plateNumber": "MH-02-CB-1234",
+      "model": "Honda City 2022",
+      "color": "Silver"
+    },
+    "createdAt": "2026-09-21T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 4. Create Manual Booking (Dispatcher Trip Creation)
+
+Allows a merchant dispatcher or call-center agent to manually create a booking on behalf of a passenger across all 5 supported ride categories.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/bookings/manual-booking`
+
+#### Envelope Field Specifications (All Variants)
+
+| Field | Type | Required | Allowed Enums / Formats | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `bookingType` | `String` | **Yes** | `NORMAL`, `RENTAL`, `OUTSTATION`, `PARCEL`, `AIRPORT` | Trip category engine. |
+| `vehicleCategoryId` | `String (UUID)` | **Yes** | Valid Master Category ID | Desired vehicle category. |
+| `pickupLocation` | `Object` | **Yes** | `{ latitude, longitude, address }` | Origin coordinates and address. |
+| `dropLocation` | `Object` | Conditional | `{ latitude, longitude, address }` | Required for `NORMAL`, `OUTSTATION`, `PARCEL`, `AIRPORT`. Optional for open `RENTAL`. |
+| `passengerId` | `String (UUID)` | Conditional | Valid Passenger UUID | Required for `RENTAL`. Optional for walk-in / guest booking. |
+| `driverId` | `String (UUID)` | No | Valid Driver UUID | Dispatcher can pre-assign an available driver directly. |
+| `paymentMethod` | `String` | No | `CASH`, `WALLET`, `ONLINE` | Payment method. |
+| `isScheduled` | `Boolean` | No | `true`, `false` | Scheduled ride indicator. |
+| `scheduledAt` | `ISO Date` | Conditional | Future ISO Date | Required if `isScheduled: true`. |
+| `bookedFor` | `String` | No | `SELF`, `OTHER` | Booking party flag. |
+| `bookedForName` | `String` | No | Text | Passenger name if booked on behalf of someone else. |
+| `bookedForPhone`| `String` | No | Phone number | Passenger phone number. |
+
+---
+
+#### 100% Multi-Variant Request Payloads & Matrices (All 5 Variants)
+
+##### Variant 1: `NORMAL` (Point-to-Point City Ride)
+
+###### Request Body
+
+```json
+{
+  "bookingType": "NORMAL",
+  "vehicleCategoryId": "cat-sedan-001",
+  "pickupLocation": {
+    "latitude": 19.0657,
+    "longitude": 72.8687,
+    "address": "Bandra Kurla Complex, Mumbai"
+  },
+  "dropLocation": {
+    "latitude": 18.9402,
+    "longitude": 72.8356,
+    "address": "CST Station, Fort, Mumbai"
+  },
+  "paymentMethod": "CASH",
+  "passengerId": "pas-001-992",
+  "bookedForName": "Amit Shah",
+  "bookedForPhone": "+919876543210"
+}
+```
+
+###### Variant Matrix (`NORMAL`)
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `bookingType` | `String` | **Yes** | Must be `"NORMAL"`. |
+| `pickupLocation` | `Object` | **Yes** | Origin address & coordinates. |
+| `dropLocation` | `Object` | **Yes** | Destination address & coordinates. |
+| `paymentMethod` | `String` | No | Cash or wallet. |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Booking created successfully",
+  "data": {
+    "bookingId": "TRIP_1726912300000_a1b2c3d4",
+    "displayId": "TRP99123000",
+    "bookingType": "NORMAL",
+    "status": "SEARCHING",
+    "fare": 240,
+    "createdAt": "2026-09-21T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+##### Variant 2: `RENTAL` (Hourly / Kilometric Packages with Advance Deposit)
+
+###### Request Body
+
+```json
+{
+  "bookingType": "RENTAL",
+  "vehicleCategoryId": "cat-suv-002",
+  "passengerId": "pas-001-992",
+  "pickupLocation": {
+    "latitude": 19.1136,
+    "longitude": 72.8697,
+    "address": "Andheri East, Mumbai"
+  },
+  "paymentMethod": "ONLINE",
+  "advanceAmount": 300,
+  "advancePaidAmount": 300,
+  "advancePaymentMethod": "ONLINE",
+  "advancePaymentStatus": "PAID",
+  "rentalRideDetail": {
+    "pricingRuleId": "pr-rnt-mum-105",
+    "packageName": "4 Hours / 40 KM Package",
+    "fixedHours": 4,
+    "fixedKm": 40
+  },
+  "bookedForName": "Rohan Deshmukh",
+  "bookedForPhone": "+919822334455"
+}
+```
+
+###### Variant Matrix (`RENTAL`)
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `bookingType` | `String` | **Yes** | Must be `"RENTAL"`. |
+| `passengerId` | `String (UUID)` | **Yes** | Registered passenger identifier. |
+| `rentalRideDetail.pricingRuleId` | `String (UUID)` | **Yes** | Active Rental Pricing Rule ID. |
+| `rentalRideDetail.packageName` | `String` | No | Package title (e.g., "4 Hours / 40 KM Package"). |
+| `advanceAmount` | `Number` | No | Advance deposit amount committed. |
+| `advancePaymentStatus` | `String` | No | `PAID`, `PENDING`. |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Rental booking created successfully",
+  "data": {
+    "bookingId": "RENTAL_1726913000000_b2c3d4e5",
+    "displayId": "RNT88231000",
+    "bookingType": "RENTAL",
+    "status": "SEARCHING",
+    "fare": 1200,
+    "advanceAmount": 300,
+    "advancePaymentStatus": "PAID",
+    "rentalRideDetail": {
+      "packageName": "4 Hours / 40 KM Package",
+      "fixedHours": 4,
+      "fixedKm": 40
+    }
+  }
+}
+```
+
+---
+
+##### Variant 3: `OUTSTATION` (Inter-City Highway Travel with Return Date)
+
+###### Request Body
+
+```json
+{
+  "bookingType": "OUTSTATION",
+  "vehicleCategoryId": "cat-sedan-001",
+  "passengerId": "pas-001-992",
+  "pickupLocation": {
+    "latitude": 19.0760,
+    "longitude": 72.8777,
+    "address": "Dadar, Mumbai"
+  },
+  "dropLocation": {
+    "latitude": 18.5204,
+    "longitude": 73.8567,
+    "address": "Shivajinagar, Pune"
+  },
+  "paymentMethod": "CASH",
+  "advanceAmount": 500,
+  "advancePaidAmount": 500,
+  "advancePaymentMethod": "CASH",
+  "advancePaymentStatus": "PAID",
+  "driverAllowance": 400,
+  "outstationRideDetail": {
+    "tripType": "ROUND_TRIP",
+    "startDate": "2026-09-22T06:00:00.000Z",
+    "returnDate": "2026-09-23T20:00:00.000Z",
+    "estimatedDistanceKm": 310
+  }
+}
+```
+
+###### Variant Matrix (`OUTSTATION`)
+
+| Parameter | Type | Required | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `bookingType` | `String` | **Yes** | Must be `"OUTSTATION"`. | Outstation category. |
+| `outstationRideDetail.tripType` | `String` | **Yes** | `ONE_WAY`, `ROUND_TRIP` | Highway trip modality. |
+| `outstationRideDetail.returnDate`| `ISO Date` | Conditional | Valid ISO Date | Required if `tripType` is `ROUND_TRIP`. |
+| `driverAllowance` | `Number` | No | Currency amount | Chauffeur daily boarding/food allowance. |
+| `advanceAmount` | `Number` | No | Currency amount | Vehicle reservation security deposit. |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Outstation booking created successfully",
+  "data": {
+    "bookingId": "OUTSTATION_1726914000000_c3d4e5f6",
+    "displayId": "OUT77342000",
+    "bookingType": "OUTSTATION",
+    "status": "SCHEDULED",
+    "fare": 5400,
+    "advanceAmount": 500,
+    "advancePaymentStatus": "PAID",
+    "outstationRideDetail": {
+      "tripType": "ROUND_TRIP",
+      "returnDate": "2026-09-23T20:00:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+##### Variant 4: `PARCEL` (On-Demand Courier Delivery with COD)
+
+###### Request Body
+
+```json
+{
+  "bookingType": "PARCEL",
+  "vehicleCategoryId": "cat-bike-003",
+  "pickupLocation": {
+    "latitude": 19.0178,
+    "longitude": 72.8478,
+    "address": "Lower Parel, Mumbai"
+  },
+  "dropLocation": {
+    "latitude": 19.1176,
+    "longitude": 72.9060,
+    "address": "Powai, Mumbai"
+  },
+  "paymentMethod": "CASH",
+  "parcelDetail": {
+    "senderName": "Suresh Enterprise",
+    "senderPhone": "+919820011223",
+    "receiverName": "Kavita Verma",
+    "receiverPhone": "+919830022334",
+    "parcelCategory": "ELECTRONICS",
+    "weightKg": 3.5,
+    "isFragile": true,
+    "codAmount": 1500,
+    "instructions": "Deliver to 4th floor reception"
+  }
+}
+```
+
+###### Variant Matrix (`PARCEL`)
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `bookingType` | `String` | **Yes** | Must be `"PARCEL"`. |
+| `parcelDetail.senderName` | `String` | **Yes** | Sender contact name. |
+| `parcelDetail.senderPhone` | `String` | **Yes** | Sender contact number. |
+| `parcelDetail.receiverName` | `String` | **Yes** | Recipient contact name. |
+| `parcelDetail.receiverPhone`| `String` | **Yes** | Recipient contact number. |
+| `parcelDetail.weightKg` | `Number` | **Yes** | Parcel weight (computes overage surcharge). |
+| `parcelDetail.isFragile` | `Boolean` | No | Fragile handling flag. |
+| `parcelDetail.codAmount` | `Number` | No | Cash-on-delivery amount to collect from receiver. |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Parcel booking created successfully",
+  "data": {
+    "bookingId": "PARCEL_1726915000000_d4e5f6g7",
+    "displayId": "PRC66453000",
+    "bookingType": "PARCEL",
+    "status": "SEARCHING",
+    "fare": 185,
+    "parcelDetail": {
+      "receiverName": "Kavita Verma",
+      "codAmount": 1500,
+      "weightKg": 3.5
+    }
+  }
+}
+```
+
+---
+
+##### Variant 5: `AIRPORT` (Dedicated Terminal Transfer with Flight Details)
+
+###### Request Body
+
+```json
+{
+  "bookingType": "AIRPORT",
+  "vehicleCategoryId": "cat-sedan-001",
+  "passengerId": "pas-001-992",
+  "pickupLocation": {
+    "latitude": 19.1136,
+    "longitude": 72.8697,
+    "address": "Andheri East, Mumbai"
+  },
+  "dropLocation": {
+    "latitude": 19.0896,
+    "longitude": 72.8656,
+    "address": "Terminal 2, Chhatrapati Shivaji Maharaj International Airport (BOM)"
+  },
+  "paymentMethod": "ONLINE",
+  "advanceAmount": 250,
+  "advancePaidAmount": 250,
+  "advancePaymentMethod": "ONLINE",
+  "advancePaymentStatus": "PAID",
+  "isScheduled": true,
+  "scheduledAt": "2026-09-22T05:00:00.000Z",
+  "airportRideDetail": {
+    "transferType": "TO_AIRPORT",
+    "flightNumber": "AI-642",
+    "terminal": "T2",
+    "airportId": "apt-bom-01",
+    "meetAndGreet": true
+  }
+}
+```
+
+###### Variant Matrix (`AIRPORT`)
+
+| Parameter | Type | Required | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `bookingType` | `String` | **Yes** | Must be `"AIRPORT"`. | Airport transfer category. |
+| `airportRideDetail.transferType` | `String` | **Yes** | `TO_AIRPORT`, `FROM_AIRPORT` | Drop-off vs arrival pickup. |
+| `airportRideDetail.flightNumber` | `String` | No | Alphanumeric (e.g. "AI-642") | Commercial flight code for arrival tracking. |
+| `airportRideDetail.terminal` | `String` | No | Text (e.g. "T1", "T2") | Specific airport terminal. |
+| `airportRideDetail.meetAndGreet` | `Boolean` | No | `true`, `false` | Chauffeur placard & luggage assistance service. |
+| `advanceAmount` | `Number` | No | Currency amount | Advance booking deposit. |
+
+###### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Airport booking created successfully",
+  "data": {
+    "bookingId": "AIRPORT_1726916000000_e5f6g7h8",
+    "displayId": "AIR55564000",
+    "bookingType": "AIRPORT",
+    "status": "SCHEDULED_CONFIRMED",
+    "fare": 850,
+    "advanceAmount": 250,
+    "advancePaymentStatus": "PAID",
+    "airportRideDetail": {
+      "transferType": "TO_AIRPORT",
+      "flightNumber": "AI-642",
+      "terminal": "T2"
+    }
+  }
+}
+```
+
+---
+
+### 5. Assign Driver to Booking (Dispatcher Force Assignment)
+
+Binds an available driver to an unassigned booking.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/bookings/assign-driver`
+
+#### Request Body
+
+```json
+{
+  "bookingId": "TRIP_1726912300000_a1b2c3d4",
+  "driverId": "drv-9821-4431-89ab",
+  "note": "Assigned manually by dispatcher due to proximity"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `bookingId` | `String` | **Yes** | Trip ID to assign. |
+| `driverId` | `String (UUID)` | **Yes** | Merchant driver identifier. |
+| `note` | `String` | No | Audit explanation note. |
+
+#### Business Logic
+- Verifies driver belongs to the same merchant (`driver.user.merchantId === req.merchantId`).
+- Checks if driver is active and has no active trip conflict.
+- Transitions trip status from `SEARCHING` to `ACCEPTED`.
+- Records `ASSIGN_BOOKING_DRIVER` audit log.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver assigned successfully",
+  "data": {
+    "bookingId": "TRIP_1726912300000_a1b2c3d4",
+    "status": "ACCEPTED",
+    "driver": {
+      "driverId": "drv-9821-4431-89ab",
+      "name": "Rajesh Kumar"
+    }
+  }
+}
+```
+
+---
+
+### 6. Update Booking Status (Manual Trip Progression)
+
+Enables dispatchers to manually step a trip through its lifecycle.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/bookings/update-status`
+
+#### Request Body
+
+```json
+{
+  "bookingId": "TRIP_1726912300000_a1b2c3d4",
+  "status": "ARRIVED",
+  "note": "Driver confirmed arrival at pickup location"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Allowed Enums | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `bookingId` | `String` | **Yes** | - | Target trip ID. |
+| `status` | `String` | **Yes** | `WAITING`, `ACCEPTED`, `ARRIVED`, `IN_PROGRESS`, `COMPLETED`, `CANCELED` | Target status. |
+| `note` | `String` | No | Text | Operational comment. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking status updated successfully",
+  "data": {
+    "bookingId": "TRIP_1726912300000_a1b2c3d4",
+    "status": "ARRIVED"
+  }
+}
+```
+
+---
+
+### 7. Update Booking Details
+
+Modifies ride parameters, destination coordinates, passenger information, or notes.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/bookings/update`
+
+#### Request Body
+
+```json
+{
+  "bookingId": "TRIP_1726912300000_a1b2c3d4",
+  "dropLocation": {
+    "latitude": 18.9220,
+    "longitude": 72.8347,
+    "address": "Gateway of India, Colaba, Mumbai"
+  },
+  "tipAmount": 50
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking updated successfully",
+  "data": {
+    "bookingId": "TRIP_1726912300000_a1b2c3d4",
+    "dropAddress": "Gateway of India, Colaba, Mumbai",
+    "tipAmount": 50
+  }
+}
+```
+
+---
+
+### 8. Cancel Booking
+
+Terminates an active or scheduled booking with recorded reason and automated cancellation fee evaluation.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/bookings/cancel`
+
+#### Request Body
+
+```json
+{
+  "bookingId": "TRIP_1726912300000_a1b2c3d4",
+  "cancellationReason": "Customer requested cancellation via phone"
+}
+```
+
+#### Business Logic
+- Evaluates merchant pricing rule for cancellation fee penalty (`cancellationFee`).
+- If a driver was already assigned, detaches driver and frees their status for dispatch.
+- Emits `CANCEL_BOOKING` audit event.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Booking cancelled successfully",
+  "data": {
+    "bookingId": "TRIP_1726912300000_a1b2c3d4",
+    "status": "CANCELED",
+    "cancellationFee": 40
+  }
+}
+```
+
+---
+
+### 9. Export Bookings (.xlsx Spreadsheet Stream)
+
+Streams an ExcelJS-styled spreadsheet (.xlsx) of merchant trips.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/bookings/export`
+
+#### Query Parameters
+- Supports identical parameters as `/get-all` (`search`, `type`, `status`, `assigned`, `fromDate`, `toDate`).
+- Query param `view`: `"scheduled"` or `"all"`.
+- Response is a binary stream with `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`.
+
+---
+
+### 10. Get Merchant Allowed Services
+
+Retrieves active feature flags enabled for the merchant tenant.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/bookings/allowed-services`
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant allowed services fetched successfully",
+  "data": {
+    "LOCAL_RIDE": true,
+    "RENTAL": true,
+    "OUTSTATION": true,
+    "AIRPORT": true,
+    "PARCEL": true,
+    "SCHEDULED_BOOKING": true
+  }
+}
+```
+
+---
+
+### 11. Get Available Drivers Dropdown
+
+Discovers online, active drivers available for immediate manual assignment matching a vehicle category.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/bookings/available-drivers-dropdown`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `vehicleCategoryId` | `String (UUID)` | **Yes** | Category master ID. |
+| `search` | `String` | No | Filters driver name or phone. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Available drivers fetched successfully",
+  "data": [
+    {
+      "driverId": "drv-9821-4431-89ab",
+      "fullName": "Rajesh Kumar",
+      "phoneNo": "+919123456789",
+      "vehiclePlateNo": "MH-02-CB-1234",
+      "vehicleModel": "Honda City 2022"
+    }
+  ]
+}
+```

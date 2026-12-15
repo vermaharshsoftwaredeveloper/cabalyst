@@ -1,0 +1,28 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/App Wise/Audit and Logging" />
+
+# Audit and Logging
+
+## What should be logged
+
+- merchant create/update/block/unblock/delete
+- feature assignment changes
+- auth failures
+- tenant context failures
+- critical booking and driver changes
+
+## Current implementation shape
+
+- merchant audit logs are stored in Prisma
+- helper layer writes audit events after merchant changes
+
+## Why it matters
+
+Merchant management is an admin surface. Auditability is part of the product, not an optional extra.
+
+## Files to review
+
+- `prisma/schema.prisma`
+- `src/api/v1/helper/admin/manageMerchants/manageMerchants.helper.js`
+- `src/api/v1/constants/merchantMessage.constant.js`

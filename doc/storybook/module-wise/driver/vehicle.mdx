@@ -1,0 +1,716 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Vehicles & Compliance" />
+
+# Driver Fleet Vehicles & Vehicle Compliance Management
+
+The **Driver Vehicles & Compliance Module** governs fleet vehicle registrations, vehicle category assignment (Sedan, SUV, Auto, Bike), manufacturing age limit compliance, advertising wraps configuration, active ride-vehicle selection, and mandatory statutory document reviews (Registration Certificate RC, Commercial Insurance, Fitness Certificate, Commercial Route Permit, and PUC).
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All vehicle endpoints under `/v1/driverVehicle` and `/v1/driverVehicleDocument` are guarded by enterprise security gates:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Confirms driver account is in good standing.
+- `requireAnyRole(['DRIVER'])`: Enforces role-based isolation, rejecting non-driver tokens.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS plan entitles mobile driver application access.
+
+---
+
+## 1. Driver Fleet Vehicle Management APIs
+
+### 1.1 Register Fleet Vehicle
+
+`POST /v1/driverVehicle/create`
+
+Registers a new motor vehicle under the driver's profile, validating vehicle category compatibility, manufacturing year limits, and unique license plate numbers.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "vehicleCategoryId": "cat_sedan_01",
+  "brandName": "Maruti Suzuki",
+  "modelName": "Dzire",
+  "vehicleNumber": "DL01AB1234",
+  "manufacturingYear": 2022,
+  "color": "White",
+  "isDefault": true,
+  "isAdsEnabled": false
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `vehicleCategoryId` | `string` | **Required** | None | Vehicle Category UUID | Fleet category rate card classification (e.g. Sedan, SUV). |
+| `brandName` | `string` | Optional | None | Free text (e.g. `Maruti Suzuki`, `Hyundai`) | Vehicle manufacturer name. |
+| `modelName` | `string` | Optional | None | Free text (e.g. `Dzire`, `Aura`) | Vehicle model denomination. |
+| `vehicleNumber` | `string` | **Required** | None | Alphanumeric (e.g. `DL01AB1234`) | Official vehicle registration plate number. |
+| `manufacturingYear` | `integer` | **Required** | None | Min: 1900, Max: Current Year | Year of manufacture from RC. |
+| `color` | `string` | Optional | None | Free text | Exterior paint color. |
+| `isDefault` | `boolean` | Optional | `false` | `true` or `false` | Designates primary default vehicle. |
+| `isAdsEnabled` | `boolean` | Optional | `false` | `true` or `false` | External vehicle commercial branding wrap allowance. |
+
+#### Business Logic
+- Queries `VehicleCategoryMaster` by `vehicleCategoryId`. Validates category is active.
+- **Vehicle Age Validation:** Validates `manufacturingYear` against the category's `minimumAllowedManufacturingYear` (e.g. max 10 years old). Rejects with `"Vehicle manufacturing year is below minimum allowed year."` if older.
+- **Advertising Wraps Policy:** Validates if category permits external ads when `isAdsEnabled: true`.
+- **License Plate Uniqueness:** Checks plate number uniqueness across `DriverVehicle`. Rejects if duplicate plate exists.
+- If `isDefault: true`, atomically resets default status on all other vehicles owned by this driver.
+- Creates `DriverVehicle` record with `approvalStatus = 'PENDING'`, `operationalStatus = 'INACTIVE'`, and `isActiveForRide = false`.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle created successfully",
+  "data": {
+    "driverVehicleId": "veh_991823aabb",
+    "driverId": "usr_drv_881923aabbcc",
+    "vehicleCategoryId": "cat_sedan_01",
+    "vehicleNumber": "DL01AB1234",
+    "brandName": "Maruti Suzuki",
+    "modelName": "Dzire",
+    "manufacturingYear": 2022,
+    "color": "White",
+    "approvalStatus": "PENDING",
+    "operationalStatus": "INACTIVE",
+    "isDefault": true,
+    "isActiveForRide": false,
+    "createdAt": "2026-03-21T11:30:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.2 List All Registered Vehicles
+
+`GET /v1/driverVehicle`
+
+Retrieves all vehicles registered under the authenticated driver along with compliance document health summaries.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicles fetched successfully",
+  "data": [
+    {
+      "driverVehicleId": "veh_991823aabb",
+      "vehicleNumber": "DL01AB1234",
+      "brandName": "Maruti Suzuki",
+      "modelName": "Dzire",
+      "manufacturingYear": 2022,
+      "color": "White",
+      "approvalStatus": "APPROVED",
+      "operationalStatus": "ACTIVE",
+      "isDefault": true,
+      "isActiveForRide": true,
+      "isOnlineEligible": true,
+      "vehicleCategory": {
+        "id": "cat_sedan_01",
+        "name": "Sedan Prime",
+        "superType": "CAB"
+      },
+      "documentSummary": {
+        "totalRequired": 4,
+        "approvedCount": 4,
+        "pendingCount": 0,
+        "rejectedCount": 0,
+        "allRequiredApproved": true
+      }
+    }
+  ]
+}
+```
+
+---
+
+### 1.3 List Approved Vehicles
+
+`GET /v1/driverVehicle/approved`
+
+Fetches only those driver vehicles whose physical inspections and statutory documents have been approved by back-office administrators.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Approved driver vehicles fetched successfully",
+  "data": [
+    {
+      "driverVehicleId": "veh_991823aabb",
+      "vehicleNumber": "DL01AB1234",
+      "brandName": "Maruti Suzuki",
+      "modelName": "Dzire",
+      "approvalStatus": "APPROVED",
+      "operationalStatus": "ACTIVE",
+      "isActiveForRide": true
+    }
+  ]
+}
+```
+
+---
+
+### 1.4 List Pending Approval Vehicles
+
+`GET /v1/driverVehicle/pending`
+
+Retrieves driver vehicles currently awaiting admin review or statutory document verification.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Pending driver vehicles fetched successfully",
+  "data": [
+    {
+      "driverVehicleId": "veh_991824aabb",
+      "vehicleNumber": "HR26DK5678",
+      "brandName": "Hyundai",
+      "modelName": "Aura",
+      "approvalStatus": "PENDING",
+      "operationalStatus": "INACTIVE",
+      "isActiveForRide": false
+    }
+  ]
+}
+```
+
+---
+
+### 1.5 Get Currently Active Ride Vehicle
+
+`GET /v1/driverVehicle/active`
+
+Retrieves the driver's currently selected vehicle bound to active dispatches.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Active driver vehicle fetched successfully",
+  "data": {
+    "driverVehicleId": "veh_991823aabb",
+    "vehicleNumber": "DL01AB1234",
+    "brandName": "Maruti Suzuki",
+    "modelName": "Dzire",
+    "approvalStatus": "APPROVED",
+    "operationalStatus": "ACTIVE",
+    "isActiveForRide": true,
+    "vehicleCategory": {
+      "id": "cat_sedan_01",
+      "name": "Sedan Prime",
+      "superType": "CAB"
+    }
+  }
+}
+```
+
+---
+
+### 1.6 Get Vehicle Details by ID
+
+`GET /v1/driverVehicle/:id`
+
+Retrieves detailed specifications, category parameters, and compliance status for a specific vehicle.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Vehicle UUID identifier. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle fetched successfully",
+  "data": {
+    "driverVehicleId": "veh_991823aabb",
+    "vehicleNumber": "DL01AB1234",
+    "brandName": "Maruti Suzuki",
+    "modelName": "Dzire",
+    "manufacturingYear": 2022,
+    "color": "White",
+    "approvalStatus": "APPROVED",
+    "operationalStatus": "ACTIVE",
+    "isDefault": true,
+    "isActiveForRide": true,
+    "isOnlineEligible": true,
+    "documentSummary": {
+      "totalRequired": 4,
+      "approvedCount": 4,
+      "pendingCount": 0,
+      "rejectedCount": 0,
+      "allRequiredApproved": true
+    }
+  }
+}
+```
+
+---
+
+### 1.7 Update Vehicle Details
+
+`PUT /v1/driverVehicle/:id`
+
+Modifies vehicle metadata such as model name, paint color, or advertising wrap participation.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Target vehicle UUID. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "color": "Silver Metallic",
+  "isAdsEnabled": false
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `color` | `string` | Optional | Updated exterior paint color. |
+| `brandName` | `string` | Optional | Corrected manufacturer brand. |
+| `modelName` | `string` | Optional | Corrected vehicle model. |
+| `isAdsEnabled` | `boolean` | Optional | Commercial branding wrap toggle. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle updated successfully",
+  "data": {
+    "driverVehicleId": "veh_991823aabb",
+    "vehicleNumber": "DL01AB1234",
+    "color": "Silver Metallic",
+    "isAdsEnabled": false,
+    "updatedAt": "2026-03-21T13:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.8 Delete Registered Vehicle
+
+`DELETE /v1/driverVehicle/:id/delete`
+
+Removes an unassigned vehicle from the driver's registered fleet.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Target vehicle UUID to delete. |
+
+#### Business Logic
+- Verifies vehicle ownership (`driverId = req.userId`).
+- Prevents deletion if the vehicle is currently designated as `isActiveForRide: true` or is linked to an ongoing trip.
+- Deletes record from `DriverVehicle`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle deleted successfully",
+  "data": null
+}
+```
+
+---
+
+### 1.9 Set Default Vehicle
+
+`PATCH /v1/driverVehicle/:id/default`
+
+Switches the driver's default vehicle preference.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Target vehicle UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle set as default successfully",
+  "data": {
+    "driverVehicleId": "veh_991823aabb",
+    "isDefault": true
+  }
+}
+```
+
+---
+
+### 1.10 Set Active Vehicle for Ride Dispatches
+
+`PATCH /v1/driverVehicle/:id/active`
+
+Switches the driver's operational active vehicle used for accepting passenger booking dispatches.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Target vehicle UUID to activate. |
+
+#### Business Logic
+Enforces a strict 3-tier activation audit gate:
+1. **Approval Status Gate:** Requires `existingVehicle.approvalStatus === 'APPROVED'`. Rejects unapproved vehicles with `"Cannot activate vehicle that is not approved."`.
+2. **Operational Eligibility Gate:** Requires `isOnlineEligible === true` and `operationalStatus === 'ACTIVE'`. Rejects with `"Cannot activate vehicle that is not eligible for rides."`.
+3. **Statutory Document Verification Gate:** Queries `getDriverVehicleDocumentState(driverVehicleId)`. Requires `documentState.summary.allRequiredApproved === true`. If any mandatory document (RC, Insurance, Permit) is missing, pending, or rejected, rejects with `"Cannot activate vehicle with pending or unapproved compliance documents."`.
+4. Inside `prisma.$transaction`:
+   - Sets `isActiveForRide: false` across all other vehicles owned by this driver.
+   - Sets `isActiveForRide: true` on the designated vehicle.
+   - Atomically updates `DriverProfile.vehicleId = driverVehicleId`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle set as active successfully",
+  "data": {
+    "driverVehicleId": "veh_991823aabb",
+    "vehicleNumber": "DL01AB1234",
+    "isActiveForRide": true,
+    "operationalStatus": "ACTIVE"
+  }
+}
+```
+
+---
+
+## 2. Vehicle Statutory Compliance Document APIs
+
+### 2.1 Get Required Vehicle Document Configs
+
+`GET /v1/driverVehicleDocument/configs`
+
+Retrieves the list of statutory vehicle documents mandated by tenant regulations (RC, Commercial Vehicle Insurance, Route Permit, Fitness Certificate, PUC).
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle document configurations fetched successfully.",
+  "data": [
+    {
+      "id": "cfg_veh_rc_01",
+      "documentCode": "VEHICLE_RC",
+      "name": "Registration Certificate (RC)",
+      "isRequired": true,
+      "requiresFrontImage": true,
+      "requiresBackImage": true,
+      "requiresExpiryDate": true,
+      "description": "Original smart card or digital RC issued by RTO."
+    },
+    {
+      "id": "cfg_veh_ins_02",
+      "documentCode": "VEHICLE_INSURANCE",
+      "name": "Commercial Vehicle Insurance",
+      "isRequired": true,
+      "requiresFrontImage": true,
+      "requiresBackImage": false,
+      "requiresExpiryDate": true,
+      "description": "Active comprehensive commercial passenger carrier insurance policy."
+    },
+    {
+      "id": "cfg_veh_permit_03",
+      "documentCode": "VEHICLE_PERMIT",
+      "name": "Commercial Route Permit",
+      "isRequired": true,
+      "requiresFrontImage": true,
+      "requiresBackImage": false,
+      "requiresExpiryDate": true,
+      "description": "All India Tourist Permit or City Contract Carriage permit."
+    }
+  ]
+}
+```
+
+---
+
+### 2.2 List Vehicle Compliance Documents
+
+`GET /v1/driverVehicleDocument`
+
+Retrieves all statutory compliance documents submitted for a specific vehicle.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `driverVehicleId` | `string` | **Required** | Unique identifier of the target vehicle. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle documents fetched successfully.",
+  "data": {
+    "driverVehicleId": "veh_991823aabb",
+    "documents": [
+      {
+        "documentId": "vdoc_rc_99182",
+        "documentConfigId": "cfg_veh_rc_01",
+        "documentName": "Registration Certificate (RC)",
+        "documentNumber": "RC-DL-2024-998811",
+        "frontImageUrl": "https://assets.metrofleet.com/docs/rc_front.jpg",
+        "backImageUrl": "https://assets.metrofleet.com/docs/rc_back.jpg",
+        "expiryDate": "2034-03-21T00:00:00.000Z",
+        "status": "APPROVED",
+        "reviewedAt": "2026-03-21T12:00:00.000Z",
+        "rejectionReason": null
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 2.3 Get Vehicle Document Approval Summary
+
+`GET /v1/driverVehicleDocument/summary`
+
+Aggregates the approval health of a vehicle's compliance documents.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `driverVehicleId` | `string` | **Required** | Vehicle UUID identifier. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle document summary fetched successfully.",
+  "data": {
+    "driverVehicleId": "veh_991823aabb",
+    "totalRequired": 3,
+    "approvedCount": 3,
+    "pendingCount": 0,
+    "rejectedCount": 0,
+    "allRequiredApproved": true
+  }
+}
+```
+
+---
+
+### 2.4 Get Vehicle Document by ID
+
+`GET /v1/driverVehicleDocument/:documentId`
+
+Retrieves an individual statutory document record, including administrative reviewer logs.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `documentId` | `string` | **Required** | Unique vehicle compliance document UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle documents fetched successfully.",
+  "data": {
+    "driverVehicleDocumentId": "vdoc_rc_99182",
+    "documentNumber": "RC-DL-2024-998811",
+    "frontImageUrl": "https://assets.metrofleet.com/docs/rc_front.jpg",
+    "backImageUrl": "https://assets.metrofleet.com/docs/rc_back.jpg",
+    "expiryDate": "2034-03-21T00:00:00.000Z",
+    "status": "APPROVED",
+    "logs": [
+      {
+        "id": "log_rev_001",
+        "oldStatus": "PENDING",
+        "newStatus": "APPROVED",
+        "remarks": "RC verified against Parivahan portal records.",
+        "actionAt": "2026-03-21T12:00:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 2.5 Upload or Update Vehicle Compliance Document
+
+`POST /v1/driverVehicleDocument/upsert`
+
+Uploads or edits a statutory vehicle document, triggering back-office review workflows.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "driverVehicleId": "veh_991823aabb",
+  "documentConfigId": "cfg_veh_ins_02",
+  "documentNumber": "POL-ICICI-LOMBARD-99182",
+  "frontImageUrl": "https://assets.metrofleet.com/docs/insurance_policy.jpg",
+  "backImageUrl": null,
+  "expiryDate": "2027-03-20T23:59:59.000Z"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `driverVehicleId` | `string` | **Required** | Vehicle UUID | Target vehicle to associate document with. |
+| `documentConfigId` | `string` | **Required** | Config UUID | Target document configuration identifier. |
+| `documentNumber` | `string` | **Required** | Min: 1 char | Document identifier (e.g. policy number, RC number). |
+| `frontImageUrl` | `string` | **Required** | Valid HTTPS URL | Scanned front image URL. |
+| `backImageUrl` | `string` | Optional | Valid HTTPS URL | Scanned reverse side image URL. |
+| `expiryDate` | `string` | Optional | ISO Date string | Document validity expiration date. |
+
+#### Business Logic
+- Validates payload against configuration rules (front/back image requirements, expiration date mandate).
+- Checks vehicle ownership (`driverId = req.userId`).
+- If document already exists, updates images/numbers and resets status to `PENDING`.
+- If new document, creates record in `DriverVehicleComplianceDocument` with `status: 'PENDING'`.
+- Automatically appends an audit trail entry in `DriverVehicleDocumentReviewLog`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle document saved successfully.",
+  "data": {
+    "documentId": "vdoc_ins_99183",
+    "status": "PENDING"
+  }
+}
+```
+
+---
+
+### 2.6 Get Vehicle Document Review Logs
+
+`GET /v1/driverVehicleDocument/:documentId/logs`
+
+Retrieves audit history of all reviewer status transitions and driver resubmissions.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `documentId` | `string` | **Required** | Vehicle compliance document UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle document logs fetched successfully.",
+  "data": [
+    {
+      "id": "log_002",
+      "oldStatus": "PENDING",
+      "newStatus": "APPROVED",
+      "remarks": "Policy verified with insurance provider.",
+      "createdAt": "2026-03-21T12:00:00.000Z"
+    },
+    {
+      "id": "log_001",
+      "oldStatus": null,
+      "newStatus": "PENDING",
+      "remarks": "Vehicle document submitted",
+      "createdAt": "2026-03-21T11:45:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### 2.7 Resubmit Rejected Vehicle Document
+
+`POST /v1/driverVehicleDocument/:documentId/resubmit`
+
+Re-uploads a statutory document that was previously marked as `REJECTED` by administrators.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `documentId` | `string` | **Required** | Target rejected document UUID. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "documentNumber": "RC-DL-2024-998811",
+  "frontImageUrl": "https://assets.metrofleet.com/docs/rc_front_new.jpg",
+  "backImageUrl": "https://assets.metrofleet.com/docs/rc_back_new.jpg",
+  "expiryDate": "2034-03-21T00:00:00.000Z"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver vehicle document resubmitted successfully.",
+  "data": {
+    "documentId": "vdoc_rc_99182",
+    "status": "PENDING"
+  }
+}
+```

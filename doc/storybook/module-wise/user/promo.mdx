@@ -1,0 +1,145 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Promocodes" />
+
+# Passenger Promocodes & Discount Coupons
+
+The **Passenger Promocodes Module** empowers riders to discover available promotional campaigns, verify coupon eligibility, check minimum booking amounts, and redeem discounts on rides across all supported service categories.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+The promo endpoint under `/v1/promo` is secured by enterprise middlewares:
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant scoping.
+- `requireMerchantAppAccess()`: Validates mobile application passenger entitlements.
+- `requireMerchantFeature('PROMO_CODES')`: Verifies that the tenant has enabled the promotional coupons module.
+
+---
+
+## 1. Available Promocodes APIs
+
+### 1.1 List Available Promocodes for Passenger
+
+`POST /v1/promo/available`
+
+Fetches all active promotional discount codes configured by the merchant that match the passenger's current trip parameters (service code, operating city, and current estimated fare).
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "serviceCode": "LOCAL",
+  "orderAmount": 370.00,
+  "cityId": "city_delhi_01",
+  "stateId": "state_delhi_01"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `serviceCode` | `string` | Optional | None | `LOCAL`, `AIRPORT`, `PARCEL`, `RENTAL`, `OUTSTATION` | Targeted transportation service classification. |
+| `orderAmount` | `number` | Optional | `0` | Non-negative number | Estimated pre-discount trip fare. |
+| `cityId` | `string` | Optional | None | City UUID | Restricts promos to local city campaigns. |
+| `stateId` | `string` | Optional | None | State UUID | Restricts promos to state-wide campaigns. |
+| `bookingId` | `string` | Optional | None | Booking UUID | Contextual booking identifier. |
+
+#### Business Logic
+- Checks tenant feature flag `PROMO_CODES`. Returns `400 Bad Request` if disabled.
+- Queries `PromoCode` table where `merchantId` matches caller, `isEnabled = true`, and `expiryDate >= now()`.
+- Filters promo applicability based on geographic scope (`GLOBAL`, `STATE`, or `CITY`).
+- Evaluates per-user usage limits: counts redemptions by calling passenger in `AdminPromoUsage`.
+- Automatically calculates boolean `isApplicableOnCurrentAmount`: returns `true` if `orderAmount >= minOrderValue`, or `false` with requirement indicator.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promocodes fetched successfully",
+  "data": [
+    {
+      "id": "promo_welcome_50",
+      "code": "WELCOME50",
+      "title": "Welcome Offer 50% Off",
+      "discountType": "PERCENTAGE",
+      "discountValue": 50,
+      "maxDiscountAmount": 100.00,
+      "minOrderValue": 200.00,
+      "usageLimit": 1000,
+      "maxUsagePerUser": 1,
+      "usedCount": 342,
+      "usedByCurrentUser": 0,
+      "isApplicableOnCurrentAmount": true,
+      "expiryDate": "2026-12-31T23:59:59.000Z"
+    },
+    {
+      "id": "promo_flat_150",
+      "code": "FLAT150",
+      "title": "Flat 150 Off Mega Discount",
+      "discountType": "FIXED",
+      "discountValue": 150,
+      "maxDiscountAmount": 150.00,
+      "minOrderValue": 500.00,
+      "usageLimit": 500,
+      "maxUsagePerUser": 2,
+      "usedCount": 118,
+      "usedByCurrentUser": 0,
+      "isApplicableOnCurrentAmount": false,
+      "expiryDate": "2026-06-30T23:59:59.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### 1.2 Validate Promo Code Applicability
+
+`POST /v1/booking/validate-promo`
+
+Real-time pre-flight verification endpoint executed when a passenger types or taps a promo code in the booking checkout sheet.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "promoCode": "WELCOME50",
+  "bookingType": "LOCAL_RIDE",
+  "fare": 370.00,
+  "vehicleCategoryId": "cat_sedan_01"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `promoCode` | `string` | **Required** | Promo code string. |
+| `bookingType` | `string` | **Required** | `LOCAL_RIDE`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`. |
+| `fare` | `number` | **Required** | Base ride fare before discount. |
+| `vehicleCategoryId` | `string` | Optional | Fleet category identifier. |
+
+#### Business Logic
+- Evaluates code validity, expiration, usage limit caps, and minimum spend thresholds.
+- Computes discount deduction amount.
+- Returns verified discounted final fare.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promo code applied successfully",
+  "data": {
+    "promoCode": "WELCOME50",
+    "discountType": "PERCENTAGE",
+    "discountValue": 50,
+    "discountAmount": 100.00,
+    "originalFare": 370.00,
+    "finalFare": 270.00
+  }
+}
+```

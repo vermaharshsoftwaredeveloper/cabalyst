@@ -1,0 +1,270 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Plan & Usage" />
+
+# Merchant SaaS Plan & Quota Usage
+
+The **Plan & Usage Module** manages the merchant tenant's SaaS tier subscription, automated feature entitlement sync, subscription invoice archives, and on-demand token quota top-ups for third-party mapping and SMS services.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/subscription` are secured by enterprise middleware layers:
+- `authMiddleware`: Validates JWT token from bearer authorization header.
+- `requireActiveAccount()`: Validates that the merchant account is not suspended or deactivated.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and binds `req.merchantId` to enforce strict tenant isolation.
+- `requireMerchantAdmin()`: Enforces that administrative operations (such as token quota purchases) can only be executed by Merchant Owners or Administrators.
+
+---
+
+## 1. Get Subscription Details
+
+`GET /v1/merchant/subscription/details`
+
+Retrieves the merchant's current active SaaS tier, remaining validity period, scheduled queued plan (if renewed in advance), and live token quotas.
+
+### Query Parameters
+
+This endpoint requires no query parameters.
+
+### Business Logic
+
+1. **Active Tier Resolution**: Queries `merchantSubscription` for `merchantId` where `status = ACTIVE` and `endDate >= now`.
+2. **Scheduled Next Tier**: Checks for any `QUEUED` subscription scheduled to activate upon the expiry of the current plan.
+3. **Countdown Calculation**: Evaluates remaining active days via `round((endDate - now) / (1000 * 60 * 60 * 24))`.
+4. **Entitlements Inspection**: Extracts bundled quotas (`includedSmsTokens`, `includedGoogleTokens`), access flags (`webAccess`, `appAccess`), and supported ride services (`TAXI`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant subscription details fetched successfully",
+  "data": {
+    "merchant": {
+      "merchantId": "mer_491823",
+      "name": "Metro Fleet Mobility",
+      "currentPlanId": "plan_enterprise_pro",
+      "smsTokenBalance": 8500,
+      "googleApiTokenBalance": 34200
+    },
+    "activeSubscription": {
+      "id": "sub_active_881920",
+      "merchantId": "mer_491823",
+      "planId": "plan_enterprise_pro",
+      "status": "ACTIVE",
+      "startDate": "2026-02-01T00:00:00.000Z",
+      "endDate": "2026-03-03T00:00:00.000Z",
+      "plan": {
+        "id": "plan_enterprise_pro",
+        "name": "Enterprise Pro Tier",
+        "description": "Full fleet management with multi-modal booking support",
+        "durationInDays": 30,
+        "price": 9999.00,
+        "currency": "INR",
+        "includedSmsTokens": 10000,
+        "includedGoogleTokens": 50000,
+        "webAccess": true,
+        "appAccess": true,
+        "services": ["TAXI", "RENTAL", "OUTSTATION", "AIRPORT", "PARCEL"]
+      }
+    },
+    "queuedSubscription": null,
+    "remainingDays": 10
+  }
+}
+```
+
+---
+
+## 2. Get Subscription History
+
+`GET /v1/merchant/subscription/history`
+
+Retrieves a searchable, paginated history of all past, active, and queued SaaS plan subscriptions and associated invoices.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Number of history records per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive multi-field search across 6 criteria: Plan Name, Invoice Number, Service names, Description, Subscription ID, or Payment Method. |
+| `status` | `string` | Optional | `ALL` | `ALL`, `ACTIVE`, `QUEUED`, `EXPIRED` | Filter by effective subscription lifecycle status. |
+| `fromDate` | `string` | Optional | None | `YYYY-MM-DD` or ISO string | Subscriptions with `startDate` on or after this timestamp. |
+| `toDate` | `string` | Optional | None | `YYYY-MM-DD` or ISO string | Subscriptions with `startDate` on or before this timestamp. |
+| `sortBy` | `string` | Optional | `createdAt` | `createdAt`, `startDate`, `endDate` | Field used for ordering records. |
+| `sortOrder` | `string` | Optional | `desc` | `asc`, `desc` | Ordering direction. |
+
+### Business Logic
+
+1. **Multi-Criterion Search**: Searches across plan names, slugs, SaaS invoice numbers, payment methods (`CREDIT_CARD`, `BANK_TRANSFER`, `PAYPAL`, `WALLET`), and service tags.
+2. **Effective Status Normalization**:
+   - `EXPIRED`: Marked `EXPIRED`, `INACTIVE`, or `endDate < now`.
+   - `QUEUED`: Marked `QUEUED` or `startDate > now`.
+   - `ACTIVE`: Marked `ACTIVE` with `startDate <= now` and `endDate >= now`.
+3. **Invoice Association**: Pairs each subscription tier with its corresponding SaaS billing invoice, including direct download links to tax PDFs (`pdfInvoiceUrl`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant subscription history fetched successfully",
+  "data": {
+    "subscriptions": [
+      {
+        "subscriptionId": "sub_active_881920",
+        "status": "ACTIVE",
+        "startDate": "2026-02-01T00:00:00.000Z",
+        "endDate": "2026-03-03T00:00:00.000Z",
+        "createdAt": "2026-02-01T00:00:00.000Z",
+        "isExpired": false,
+        "plan": {
+          "id": "plan_enterprise_pro",
+          "name": "Enterprise Pro Tier",
+          "description": "Full fleet management with multi-modal booking support",
+          "durationInDays": 30,
+          "price": 9999.00,
+          "currency": "INR",
+          "includedSmsTokens": 10000,
+          "includedGoogleTokens": 50000,
+          "webAccess": true,
+          "appAccess": true,
+          "services": ["TAXI", "RENTAL", "OUTSTATION", "AIRPORT", "PARCEL"]
+        },
+        "invoice": {
+          "invoiceId": "inv_saas_991823",
+          "invoiceNumber": "RS-SAAS-2026-0091",
+          "amount": 9999.00,
+          "status": "PAID",
+          "paymentMethod": "CREDIT_CARD",
+          "billingDate": "2026-02-01T00:00:00.000Z",
+          "pdfInvoiceUrl": "/v1/merchant/subscription/invoices/inv_saas_991823/pdf"
+        }
+      }
+    ],
+    "pagination": {
+      "total": 5,
+      "page": 1,
+      "limit": 10,
+      "pages": 1
+    }
+  }
+}
+```
+
+---
+
+## 3. Purchase Additional Tokens
+
+`POST /v1/merchant/subscription/purchase-tokens`
+
+Allows merchant administrators to buy additional token bundles to increase their Google Maps routing quota or SMS notification allowance while an active SaaS plan is running.
+
+### RBAC Permission
+- Requires `requireMerchantAdmin()` (Restricted to `MERCHANT_OWNER` or `MERCHANT_ADMIN`).
+
+### Business Logic
+
+1. **Active Plan Prerequisite**: Verifies that the tenant has an active SaaS plan (`status = ACTIVE` and `endDate >= now`). Token purchases are rejected with `400 Bad Request` if the plan has expired.
+2. **Validation**: Validates `tokenType` (`SMS` or `GOOGLE`) and ensures `quantity` is a positive integer greater than zero.
+3. **Atomic Balance Update**: Atomically increments `smsTokenBalance` or `googleApiTokenBalance` in the `merchant` database record.
+
+---
+
+### Variant A: SMS Token Bundle Top-Up
+
+Credits transactional SMS notification units used for customer booking alerts and driver OTP verifications.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `tokenType` | `string` | **Required** | Must be exactly `"SMS"` | Declares token target as SMS service gateway. |
+| `quantity` | `integer` | **Required** | Integer > `0` | Number of SMS message units to add to the tenant balance. |
+
+#### Request Body Preview
+
+```json
+{
+  "tokenType": "SMS",
+  "quantity": 5000
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Tokens purchased successfully",
+  "data": {
+    "merchantId": "mer_491823",
+    "name": "Metro Fleet Mobility",
+    "smsTokenBalance": 13500,
+    "googleApiTokenBalance": 34200
+  }
+}
+```
+
+---
+
+### Variant B: Google Maps API Token Bundle Top-Up
+
+Credits API request units used for geocoding, reverse geocoding, distance matrix calculations, and real-time navigation directions.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `tokenType` | `string` | **Required** | Must be exactly `"GOOGLE"` | Declares token target as Google Maps Platform services. |
+| `quantity` | `integer` | **Required** | Integer > `0` | Number of Google Maps API request units to add to the tenant balance. |
+
+#### Request Body Preview
+
+```json
+{
+  "tokenType": "GOOGLE",
+  "quantity": 25000
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Tokens purchased successfully",
+  "data": {
+    "merchantId": "mer_491823",
+    "name": "Metro Fleet Mobility",
+    "smsTokenBalance": 13500,
+    "googleApiTokenBalance": 59200
+  }
+}
+```
+
+---
+
+## 4. Download SaaS Subscription Invoice PDF
+
+`GET /v1/merchant/subscription/invoices/:invoiceId/pdf`
+
+Generates and downloads a branded PDF invoice for SaaS platform subscription tier purchases.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `invoiceId` | `string` | Required | Unique identifier of the `saaSInvoice` record. |
+
+### Business Logic & Streaming
+
+1. Resolves `saaSInvoice` scoped to `req.merchantId`.
+2. Generates vector PDF via `generateSaaSInvoicePdf` helper.
+3. Sets HTTP streaming headers:
+   - `Content-Type: application/pdf`
+   - `Content-Disposition: attachment; filename="Invoice-[invoiceNumber].pdf"`
+4. Transmits binary PDF buffer to client.

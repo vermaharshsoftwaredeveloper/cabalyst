@@ -1,0 +1,32 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/App Wise/Jobs and Cron" />
+
+# Jobs and Cron
+
+## Why this matters
+
+The backend has background work for booking, dispatch, state cleanup, and other async flows.
+
+## Systems involved
+
+- booking request worker
+- realtime emit helpers
+- cleanup and delayed actions
+- referral or reward style workflows
+
+## Merchant requirement
+
+Every job that touches tenant data must filter by `merchantId`.
+
+## Files to track
+
+- `src/api/v1/services/bookingRequestWorker.service.js`
+- `src/api/v1/services/realtime.service.js`
+- `src/api/v1/helper/common/dispatch/`
+- `src/api/v1/helper/common/referral/`
+- `src/api/v1/helper/common/reward/`
+
+## Open rule
+
+No background worker should query cross-merchant data unless the task is explicitly platform-wide.

@@ -1,0 +1,420 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Payments" />
+
+# Merchant Payments & Financial Ledger
+
+## Module Overview
+
+The **Merchant Payments** module governs the financial reporting and multi-gateway processing infrastructure for a SaaS Merchant tenant. It delivers aggregated real-time financial metrics, a consolidated ledger merging trip payments and wallet top-ups, CSV transaction streaming, automated payment gateway onboarding (`gateways`, `schema`, `test`, `save`, `config`), and customer payment refund management.
+
+---
+
+## Architectural & Ledger Principles
+
+1. **Multi-Tenant Scoping**: All financial metrics, transactions, and payment credentials are tied to `merchantId`. Merchants have zero visibility into other merchant accounts or cross-tenant gateway credentials.
+2. **Consolidated Financial Ledger**:
+   - Merges ride booking settlements (`type === "RIDE"`) and passenger wallet top-ups (`type === "WALLET"`).
+   - Unifies payment statuses (`COMPLETED`, `PENDING`, `REFUNDED`, `FAILED`).
+3. **Multi-Payment Gateway Engine**:
+   - Merchants can configure their own third-party payment gateway accounts (e.g., Stripe, Razorpay, PayPal) or route through platform defaults.
+   - Credentials are tested via `/gateways/test` before being encrypted and persisted in `MerchantPaymentConfig`.
+4. **Refund Processing**:
+   - Validates that the requested refund amount does not exceed the settled transaction amount.
+   - Executes the reversal via the active payment gateway and records audit logs.
+
+---
+
+## Role & Web Access Permissions
+
+All endpoints in this module are protected by:
+- `authMiddleware` (Valid Bearer JWT)
+- `requireActiveAccount()`
+- `requireMerchantAdmin(["MERCHANT_OWNER", "MERCHANT_ADMIN", "MERCHANT_STAFF"])`
+- `resolveMerchantContext({ requireContext: true })`
+- `requireMerchantWebAccess()`
+- `requireMerchantOperation("BILLINGS", operation)` (`read` or `write`)
+
+---
+
+## Exhaustive API Specifications
+
+### 1. Get Payments Financial Overview
+
+Returns aggregated macro-financial summaries for the merchant dashboard cards.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/payments/overview`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `startDate` | `ISO Date` | No | `undefined` | Beginning of aggregation interval. |
+| `endDate` | `ISO Date` | No | `undefined` | End of aggregation interval. |
+
+#### Business Logic
+- Sums `finalFare` / `fare` for completed trips where `status === "COMPLETED"` and `paymentStatus === "PAID"`.
+- Sums wallet credit top-ups (`CREDIT`) from users belonging to this merchant.
+- Sums refunds and cancellations where `status === "CANCELED"`.
+- Computes `totalTransactions = ridePayments + walletTopUps`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Overview metrics fetched successfully",
+  "data": {
+    "totalTransactions": 256000,
+    "totalTransactionsGrowth": 15,
+    "ridePayments": 180000,
+    "walletTopUps": 52000,
+    "refunds": 3200
+  }
+}
+```
+
+---
+
+### 2. Get Payments Transactions Ledger
+
+Fetches a consolidated, searchable, and paginated transaction ledger across bookings and wallet deposits.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/payments/transactions`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | `1+` | Page number. |
+| `limit` | `Integer` | No | `20` | `1 - 100` | Transactions per page. |
+| `search` | `String` | No | `""` | Text | Matches transaction ID, booking display ID, passenger name, or driver name. |
+| `type` | `String` | No | `ALL` | `ALL`, `RIDE`, `WALLET` | Transaction source filter. |
+| `startDate` | `ISO Date` | No | `undefined` | Date string | Lower date bound. |
+| `endDate` | `ISO Date` | No | `undefined` | Date string | Upper date bound. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Transactions fetched successfully",
+  "data": {
+    "transactions": [
+      {
+        "id": "txn_882910214",
+        "referenceId": "TRIP_1726912300000_a1b2c3d4",
+        "displayId": "TRP99123000",
+        "type": "RIDE",
+        "amount": 240,
+        "currency": "INR",
+        "paymentMethod": "CASH",
+        "status": "COMPLETED",
+        "customerName": "Amit Shah",
+        "driverName": "Rajesh Kumar",
+        "createdAt": "2026-09-21T10:45:00.000Z"
+      },
+      {
+        "id": "txn_882910215",
+        "referenceId": "WAL_1726912500000_b2c3d4",
+        "displayId": "WLT77231000",
+        "type": "WALLET",
+        "amount": 500,
+        "currency": "INR",
+        "paymentMethod": "ONLINE",
+        "status": "COMPLETED",
+        "customerName": "Priya Sharma",
+        "driverName": "N/A",
+        "createdAt": "2026-09-21T11:10:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 20,
+      "total": 2,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 3. Export Payments Transactions
+
+Streams all transactions matching the filter criteria without pagination restrictions for accounting and CSV export.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/payments/export`
+
+#### Query Parameters
+- Supports identical parameters as `/transactions` (`search`, `type`, `startDate`, `endDate`).
+- Sets internal fetch limit to `100,000` records and returns full array of formatted transaction items.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Export data fetched successfully",
+  "data": [
+    {
+      "id": "txn_882910214",
+      "referenceId": "TRIP_1726912300000_a1b2c3d4",
+      "type": "RIDE",
+      "amount": 240,
+      "paymentMethod": "CASH",
+      "status": "COMPLETED",
+      "customerName": "Amit Shah",
+      "createdAt": "2026-09-21T10:45:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### 4. Get Active Payment Gateways
+
+Lists third-party payment gateways supported by the SaaS platform.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/payments/gateways`
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Active payment gateways fetched successfully",
+  "data": [
+    {
+      "gatewayId": "gw-stripe-01",
+      "code": "STRIPE",
+      "name": "Stripe Payments",
+      "isActive": true,
+      "supportedCurrencies": ["INR", "USD", "EUR", "AED"]
+    },
+    {
+      "gatewayId": "gw-razorpay-02",
+      "code": "RAZORPAY",
+      "name": "Razorpay",
+      "isActive": true,
+      "supportedCurrencies": ["INR"]
+    }
+  ]
+}
+```
+
+---
+
+### 5. Get Gateway Credentials Schema
+
+Returns the dynamic form schema required to connect to a specific gateway (API keys, secret keys, webhook secrets).
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/payments/gateways/:id/schema`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | **Yes** | Gateway ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Gateway schema fetched successfully",
+  "data": {
+    "gatewayCode": "STRIPE",
+    "fields": [
+      {
+        "key": "publishableKey",
+        "label": "Publishable Key",
+        "type": "STRING",
+        "isRequired": true,
+        "placeholder": "pk_live_..."
+      },
+      {
+        "key": "secretKey",
+        "label": "Secret Key",
+        "type": "PASSWORD",
+        "isRequired": true,
+        "placeholder": "sk_live_..."
+      },
+      {
+        "key": "webhookSecret",
+        "label": "Webhook Signing Secret",
+        "type": "PASSWORD",
+        "isRequired": false,
+        "placeholder": "whsec_..."
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 6. Test Payment Gateway Connection
+
+Validates that merchant-supplied credentials can authenticate with the gateway's API before saving.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/payments/gateways/test`
+
+#### Request Body
+
+```json
+{
+  "gatewayCode": "STRIPE",
+  "credentials": {
+    "publishableKey": "pk_live_51M001ExampleKey",
+    "secretKey": "sk_live_51M001ExampleSecret"
+  }
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `gatewayCode` | `String` | **Yes** | Gateway identifier (`STRIPE`, `RAZORPAY`, `PAYPAL`). |
+| `credentials` | `Object` | **Yes** | Credential key-value pairs matching gateway schema. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Gateway connection test successful",
+  "data": {
+    "connected": true,
+    "environment": "LIVE"
+  }
+}
+```
+
+---
+
+### 7. Save Payment Gateway Configuration
+
+Persists the merchant's gateway credentials in an encrypted vault.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/payments/gateways/save`
+
+#### Request Body
+
+```json
+{
+  "gatewayId": "gw-stripe-01",
+  "credentials": {
+    "publishableKey": "pk_live_51M001ExampleKey",
+    "secretKey": "sk_live_51M001ExampleSecret",
+    "webhookSecret": "whsec_ExampleWebhookSecret"
+  }
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `gatewayId` | `String (UUID)` | **Yes** | Gateway ID from `/gateways`. |
+| `credentials` | `Object` | **Yes** | Validated credentials object. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Payment gateway configuration saved successfully",
+  "data": {
+    "configured": true,
+    "gatewayId": "gw-stripe-01",
+    "gatewayCode": "STRIPE",
+    "updatedAt": "2026-09-21T13:20:00.000Z"
+  }
+}
+```
+
+---
+
+### 8. Get Active Gateway Configuration
+
+Retrieves the merchant's current active gateway settings (credentials masked for security).
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/payments/gateways/config`
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant payment configuration fetched successfully",
+  "data": {
+    "gatewayId": "gw-stripe-01",
+    "gatewayCode": "STRIPE",
+    "gatewayName": "Stripe Payments",
+    "publishableKey": "pk_live_51M001...Key",
+    "hasSecretKey": true,
+    "hasWebhookSecret": true,
+    "isActive": true,
+    "updatedAt": "2026-09-21T13:20:00.000Z"
+  }
+}
+```
+
+---
+
+### 9. Refund Transaction
+
+Processes a full or partial refund for a settled ride or booking.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/payments/transactions/:id/refund`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String` | **Yes** | Transaction ID or Booking ID to refund. |
+
+#### Request Body
+
+```json
+{
+  "amount": 240,
+  "reason": "Customer trip cancelled due to driver delay"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `amount` | `Number` | **Yes** | Amount to refund (cannot exceed transaction total). |
+| `reason` | `String` | No | Justification documented in audit logs. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Transaction refund processed successfully",
+  "data": {
+    "refundId": "ref_99210014",
+    "transactionId": "txn_882910214",
+    "amountRefunded": 240,
+    "currency": "INR",
+    "status": "REFUNDED",
+    "refundedAt": "2026-09-21T13:25:00.000Z"
+  }
+}
+```

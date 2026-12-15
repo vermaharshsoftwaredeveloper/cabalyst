@@ -1,0 +1,971 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Vehicles" />
+
+# Merchant Vehicle Fleet Management
+
+## Module Overview
+
+The **Merchant Vehicles** module governs the entire physical fleet lifecycle for a SaaS Merchant tenant. It provides end-to-end administration for merchant-owned vehicles, dynamic compliance document verification against vehicle category rules, driver-to-vehicle binding and atomic reassignments, category customization and cloning, and the formal submission pipeline for category suggestions to platform super admins.
+
+---
+
+## Architectural & Multi-Tenant Business Rules
+
+1. **Multi-Tenant Isolation**: Every vehicle record contains `merchantId`. Merchants can only inspect, create, update, or bind drivers to vehicles scoped to their own `merchantId`.
+2. **Category Customization & Copy-on-Write Clone**:
+   - Vehicle categories originate globally from platform master records (`merchantId: null`).
+   - If a merchant updates or toggles a global category, the platform performs a **copy-on-write clone** in `VehicleCategoryMaster` setting `merchantId` to the current merchant. The merchant's custom copy supersedes the global definition.
+3. **Vehicle-Driver Binding Integrity**:
+   - A vehicle can be assigned to at most one driver at any time.
+   - Assigned drivers **MUST** belong to the same merchant (`driverProfile.user.merchantId === vehicle.merchantId`).
+   - Assigned drivers **MUST** have fleet ownership enabled (`driverProfile.isMerchantOwned === true`). Drivers cannot be freelance when attached to merchant fleet vehicles.
+   - If a vehicle is deactivated or blocked (`isActive: false`), the system automatically unassigns the active driver (`driverProfile.vehicleId = null`) within the same database transaction.
+4. **Category-Driven Compliance Rules**:
+   - Each vehicle category can have mandated compliance documents (RC, Insurance, Fitness Certificate, Permit).
+   - When registering a vehicle (`/create`), submitted documents are validated against the category's active document rules.
+5. **Registration Year Threshold**:
+   - If `MerchantSetting.minAllowedYear` is configured by the merchant administrator, vehicles registered prior to this threshold year are rejected during creation and update.
+
+---
+
+## Role & Web Access Permissions
+
+All endpoints in this module are gated by:
+- `authMiddleware` (Valid Bearer JWT)
+- `requireActiveAccount()`
+- `requireMerchantAdmin(["MERCHANT_OWNER", "MERCHANT_ADMIN", "MERCHANT_STAFF"])`
+- `resolveMerchantContext({ requireContext: true })`
+- `requireMerchantWebAccess()`
+
+---
+
+## Exhaustive API Specifications
+
+### 1. Get All Vehicles
+
+Retrieves a paginated list of fleet vehicles belonging to the merchant tenant with full search, status, and driver filters.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/vehicles/get-all`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | `1+` | Pagination page number. |
+| `limit` | `Integer` | No | `10` | `1 - 100` | Number of vehicles per page. |
+| `status` | `String` | No | `ALL` | `ALL`, `ACTIVE`, `INACTIVE`, `BLOCKED` | Filters active state. `INACTIVE` and `BLOCKED` match `isActive: false`. |
+| `search` | `String` | No | `""` | Any text | Matches plate number, RC number, vehicle model, category name, driver name, driver display ID, phone, fuel type, and registration type. |
+
+#### Business Logic
+- Scopes query strictly to `where: { merchantId }`.
+- Joins `vehicleCategory` (with master fallback mapping), `driverProfile` (with user profile summary), `merchant`, and `merchantDocuments`.
+- Results are ordered by `vehicleRegistrationDate: "desc"`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Vehicles fetched successfully",
+  "data": {
+    "items": [
+      {
+        "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+        "vehiclePlateNo": "MH-02-CB-1234",
+        "rcNo": "RC-MH02-998822",
+        "rcPic": null,
+        "vehicleFrontPic": "https://storage.rideswift.com/vehicles/front-1234.png",
+        "vehicleBackPic": "https://storage.rideswift.com/vehicles/back-1234.png",
+        "vehicleLeftPic": "https://storage.rideswift.com/vehicles/left-1234.png",
+        "vehicleRightPic": "https://storage.rideswift.com/vehicles/right-1234.png",
+        "vehicleRegistrationDate": "2022-06-15T00:00:00.000Z",
+        "verified": false,
+        "isActive": true,
+        "vehicleModel": "Honda City 2022 V",
+        "isMerchantOwned": true,
+        "fuelType": "PETROL",
+        "registrationType": "COMMERCIAL",
+        "vehicleCategory": {
+          "id": "cat-sedan-001",
+          "name": "Sedan Prime",
+          "superType": "CAR"
+        },
+        "driverProfile": {
+          "driverId": "drv-9821-4431-89ab",
+          "firstName": "Rajesh",
+          "lastName": "Kumar",
+          "profilePic": "https://storage.rideswift.com/drivers/rajesh.jpg",
+          "status": "APPROVED",
+          "user": {
+            "uid": "usr-drv-001",
+            "displayId": "DRV-10023",
+            "fullName": "Rajesh Kumar",
+            "merchantId": "mer-alpha-123"
+          }
+        },
+        "merchant": {
+          "merchantId": "mer-alpha-123",
+          "code": "SWIFT_EXP",
+          "name": "Swift Express Fleet"
+        },
+        "documents": [
+          {
+            "ruleItemId": "doc-rule-rc-01",
+            "name": "Vehicle RC",
+            "key": "VEHICLE_RC",
+            "targetType": "VEHICLE",
+            "isRequired": true,
+            "documentNumberRequired": true,
+            "frontImageRequired": true,
+            "backImageRequired": false,
+            "expiryRequired": true,
+            "document": {
+              "documentId": "doc-inst-991",
+              "documentNumber": "RC-MH02-998822",
+              "frontImageUrl": "https://storage.rideswift.com/docs/rc_front.png",
+              "backImageUrl": null,
+              "expiryDate": "2032-06-15T00:00:00.000Z",
+              "status": "PENDING"
+            }
+          }
+        ]
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2. Get Merchant Vehicle Categories
+
+Lists vehicle categories available to this merchant, merging platform defaults with merchant-specific overrides.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/vehicles/categories`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | `1+` | Page number. |
+| `limit` | `Integer` | No | `50` | `1 - 100` | Categories per page. |
+| `search` | `String` | No | `""` | Any string | Filters category name case-insensitively. |
+| `vehicleType`| `String` | No | `""` | `TWO_WHEELER`, `THREE_WHEELER`, `FOUR_WHEELER` | Vehicle class filter. |
+| `showAll` | `Boolean` | No | `false` | `true`, `false` | When true, includes inactive categories. |
+| `isActive` | `Boolean` | No | `undefined`| `true`, `false` | Explicit filter on category active preference. |
+
+#### Business Logic
+- Queries `VehicleCategoryMaster` where `status: "ACTIVE"` and `OR: [{ merchantId: null }, { merchantId }]`.
+- De-duplicates by category name; if both a global default and a merchant custom record exist, the merchant record overrides.
+- Applies merchant's `isActive` preference filtering unless `showAll=true`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Vehicle categories fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "cat-sedan-001",
+        "name": "Sedan Prime",
+        "vehicleType": "FOUR_WHEELER",
+        "seatingCapacity": 4,
+        "vehicleImage": "https://storage.rideswift.com/categories/sedan.png",
+        "vehicleIcon": "https://storage.rideswift.com/categories/sedan-icon.png",
+        "status": "ACTIVE",
+        "isActive": true,
+        "createdAt": "2026-01-10T10:00:00.000Z",
+        "updatedAt": "2026-02-15T12:00:00.000Z"
+      },
+      {
+        "id": "cat-suv-002",
+        "name": "SUV XL",
+        "vehicleType": "FOUR_WHEELER",
+        "seatingCapacity": 6,
+        "vehicleImage": "https://storage.rideswift.com/categories/suv.png",
+        "vehicleIcon": "https://storage.rideswift.com/categories/suv-icon.png",
+        "status": "ACTIVE",
+        "isActive": true,
+        "createdAt": "2026-01-10T10:00:00.000Z",
+        "updatedAt": "2026-01-10T10:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 50,
+      "total": 2,
+      "totalPages": 1
+    },
+    "merchantId": "mer-alpha-123"
+  }
+}
+```
+
+---
+
+### 3. Update / Customize Vehicle Category
+
+Enables the merchant to override seating capacity, vehicle type, or name for their fleet.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/vehicles/categories/update/:id`
+
+#### Request Body
+
+```json
+{
+  "name": "Sedan Prime",
+  "vehicleType": "FOUR_WHEELER",
+  "seatingCapacity": 4,
+  "isActive": true
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Allowed Enums | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `name` | `String` | No | Any non-empty string | Category display name. |
+| `vehicleType` | `String` | No | `TWO_WHEELER`, `THREE_WHEELER`, `FOUR_WHEELER` | Vehicle class. |
+| `seatingCapacity` | `Integer` | No | `1 - 60` | Passenger capacity. |
+| `isActive` | `Boolean` | No | `true`, `false` | Enable/disable for merchant booking. |
+
+#### Business Logic
+- If the category record already belongs to the merchant (`merchantId === req.merchantId`), it updates directly.
+- If it belongs to global master (`merchantId: null`), the system creates a cloned override with the merchant's settings (**Copy-on-Write**).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Category customized successfully",
+  "data": {
+    "id": "cat-clone-9921",
+    "name": "Sedan Prime",
+    "vehicleType": "FOUR_WHEELER",
+    "seatingCapacity": 4,
+    "vehicleImage": null,
+    "vehicleIcon": null,
+    "status": "ACTIVE",
+    "isActive": true,
+    "createdAt": "2026-09-21T13:00:00.000Z",
+    "updatedAt": "2026-09-21T13:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 4. Toggle Vehicle Category Active Status
+
+Quickly toggles a category on or off for the merchant's fleet.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/vehicles/categories/toggle/:id`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | Yes | Vehicle category master ID. |
+
+#### Business Logic
+- Toggles `isActive: !category.isActive`.
+- Clones global categories automatically if not already personalized.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Category deactivated successfully",
+  "data": {
+    "id": "cat-clone-9921",
+    "name": "Sedan Prime",
+    "vehicleType": "FOUR_WHEELER",
+    "seatingCapacity": 4,
+    "vehicleImage": null,
+    "vehicleIcon": null,
+    "status": "ACTIVE",
+    "isActive": false,
+    "createdAt": "2026-09-21T13:00:00.000Z",
+    "updatedAt": "2026-09-21T13:05:00.000Z"
+  }
+}
+```
+
+---
+
+### 5. Get Vehicle Category Document Rules
+
+Previews the compliance documents required to onboard vehicles in this category.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/vehicles/categories/:id/rules`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | Yes | Vehicle category master ID. |
+
+#### Business Logic
+- Retrieves active rules configured in `MerchantDocumentRule` matching `targetType: "VEHICLE"` and `vehicleCategoryId`.
+- Returns rule items including image/number/expiry requirements.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Vehicle category details fetched successfully",
+  "data": {
+    "category": {
+      "id": "cat-sedan-001",
+      "name": "Sedan Prime",
+      "vehicleType": "FOUR_WHEELER",
+      "seatingCapacity": 4,
+      "vehicleImage": null,
+      "vehicleIcon": null,
+      "status": "ACTIVE",
+      "isActive": true,
+      "createdAt": "2026-01-10T10:00:00.000Z",
+      "updatedAt": "2026-01-10T10:00:00.000Z"
+    },
+    "rules": [
+      {
+        "ruleId": "rule-veh-rc-01",
+        "name": "Commercial RC Document",
+        "targetType": "VEHICLE",
+        "items": [
+          {
+            "ruleItemId": "item-rc-front",
+            "name": "RC Certificate",
+            "documentKey": "VEHICLE_RC",
+            "isRequired": true,
+            "documentNumberRequired": true,
+            "frontImageRequired": true,
+            "backImageRequired": true,
+            "expiryRequired": true
+          }
+        ]
+      }
+    ],
+    "ruleCount": 1
+  }
+}
+```
+
+---
+
+### 6. Get Vehicle Create Dialog Config
+
+Helper endpoint to bootstrap the "Add Vehicle" modal in the merchant dashboard.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/vehicles/create-config`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `vehicleCategoryId` | `String` | No | `""` | UUID | If supplied, returns rule preview for this category. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Create vehicle config fetched successfully",
+  "data": {
+    "categories": [
+      {
+        "id": "cat-sedan-001",
+        "name": "Sedan Prime",
+        "vehicleType": "FOUR_WHEELER",
+        "seatingCapacity": 4,
+        "vehicleImage": null,
+        "vehicleIcon": null,
+        "status": "ACTIVE",
+        "isActive": true,
+        "createdAt": "2026-01-10T10:00:00.000Z",
+        "updatedAt": "2026-01-10T10:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 50,
+      "total": 1,
+      "totalPages": 1
+    },
+    "merchantId": "mer-alpha-123"
+  }
+}
+```
+
+---
+
+### 7. Create Merchant Vehicle
+
+Registers a new fleet vehicle, records compliance documents, and optionally binds an unassigned driver.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/vehicles/create`
+
+#### Request Body
+
+```json
+{
+  "vehiclePlateNo": "MH-02-CB-1234",
+  "vehicleCategoryId": "cat-sedan-001",
+  "rcNo": "RC-MH02-998822",
+  "vehicleModel": "Honda City 2022 V",
+  "fuelType": "PETROL",
+  "registrationType": "COMMERCIAL",
+  "vehicleRegistrationDate": "2022-06-15T00:00:00.000Z",
+  "vehicleFrontPic": "https://storage.rideswift.com/vehicles/front-1234.png",
+  "vehicleBackPic": "https://storage.rideswift.com/vehicles/back-1234.png",
+  "vehicleLeftPic": "https://storage.rideswift.com/vehicles/left-1234.png",
+  "vehicleRightPic": "https://storage.rideswift.com/vehicles/right-1234.png",
+  "driverId": "drv-9821-4431-89ab",
+  "isMerchantOwned": true,
+  "isActive": true,
+  "documents": [
+    {
+      "documentConfigId": "item-rc-front",
+      "documentNumber": "RC-MH02-998822",
+      "frontImageUrl": "https://storage.rideswift.com/docs/rc_front.png",
+      "backImageUrl": "https://storage.rideswift.com/docs/rc_back.png",
+      "expiryDate": "2032-06-15T00:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Allowed Enums | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `vehiclePlateNo` | `String` | **Yes** | Alphanumeric plate string | License plate number. |
+| `vehicleCategoryId` | `String (UUID)` | **Yes** | Valid Master ID | Category to bind. |
+| `rcNo` | `String` | No | Alphanumeric | Registration Certificate number. |
+| `vehicleModel` | `String` | No | String | Vehicle make and model. |
+| `fuelType` | `String` | No | `PETROL`, `DIESEL`, `CNG`, `ELECTRIC`, `HYBRID` | Fuel type. |
+| `registrationType` | `String` | No | `COMMERCIAL`, `PRIVATE` | Regulatory registration type. |
+| `vehicleRegistrationDate` | `ISO Date` | No | Valid Date string | Registration date (validated against `minAllowedYear`). |
+| `vehicleFrontPic` | `String (URL)` | No | Valid URL | Front exterior photograph. |
+| `vehicleBackPic` | `String (URL)` | No | Valid URL | Rear exterior photograph. |
+| `vehicleLeftPic` | `String (URL)` | No | Valid URL | Left exterior photograph. |
+| `vehicleRightPic` | `String (URL)` | No | Valid URL | Right exterior photograph. |
+| `driverId` | `String (UUID)` | No | Valid Driver UUID | Merchant driver to immediately assign. |
+| `isMerchantOwned` | `Boolean` | No | `true`, `false` (Default: `true`) | Fleet ownership flag. |
+| `isActive` | `Boolean` | No | `true`, `false` (Default: `true`) | Operational availability. |
+| `documents` | `Array` | No | Array of doc objects | Compliance documents matching category rules. |
+
+#### Business Logic
+1. Checks `minAllowedYear` against registration year if configured in `MerchantSetting`.
+2. Validates document payloads against category rules.
+3. If `driverId` is passed, verifies driver belongs to merchant and has no other vehicle assigned.
+4. Executes atomic `$transaction`:
+   - Creates vehicle record.
+   - Inserts `MerchantVehicleDocument` records with `PENDING` verification status.
+   - Updates `driverProfile.vehicleId` if driver was specified.
+   - Records `CREATE_VEHICLE` audit log.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Vehicle created successfully",
+  "data": {
+    "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+    "vehiclePlateNo": "MH-02-CB-1234",
+    "rcNo": "RC-MH02-998822",
+    "vehicleFrontPic": "https://storage.rideswift.com/vehicles/front-1234.png",
+    "vehicleRegistrationDate": "2022-06-15T00:00:00.000Z",
+    "verified": false,
+    "isActive": true,
+    "vehicleModel": "Honda City 2022 V",
+    "isMerchantOwned": true,
+    "fuelType": "PETROL",
+    "registrationType": "COMMERCIAL",
+    "vehicleCategory": {
+      "id": "cat-sedan-001",
+      "name": "Sedan Prime",
+      "superType": "CAR"
+    },
+    "driverProfile": {
+      "driverId": "drv-9821-4431-89ab",
+      "firstName": "Rajesh",
+      "lastName": "Kumar",
+      "profilePic": "https://storage.rideswift.com/drivers/rajesh.jpg",
+      "status": "APPROVED",
+      "user": {
+        "uid": "usr-drv-001",
+        "displayId": "DRV-10023",
+        "fullName": "Rajesh Kumar",
+        "merchantId": "mer-alpha-123"
+      }
+    },
+    "documents": []
+  }
+}
+```
+
+---
+
+### 8. Get Vehicle Details
+
+Retrieves complete vehicle dossier including assigned driver, compliance document records, and verification status.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/vehicles/details/:id`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | Yes | Vehicle ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Vehicle details fetched successfully",
+  "data": {
+    "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+    "vehiclePlateNo": "MH-02-CB-1234",
+    "rcNo": "RC-MH02-998822",
+    "vehicleFrontPic": "https://storage.rideswift.com/vehicles/front-1234.png",
+    "vehicleBackPic": "https://storage.rideswift.com/vehicles/back-1234.png",
+    "vehicleRegistrationDate": "2022-06-15T00:00:00.000Z",
+    "verified": true,
+    "isActive": true,
+    "vehicleModel": "Honda City 2022 V",
+    "isMerchantOwned": true,
+    "fuelType": "PETROL",
+    "registrationType": "COMMERCIAL",
+    "vehicleCategory": {
+      "id": "cat-sedan-001",
+      "name": "Sedan Prime",
+      "superType": "CAR"
+    },
+    "driverProfile": {
+      "driverId": "drv-9821-4431-89ab",
+      "firstName": "Rajesh",
+      "lastName": "Kumar",
+      "profilePic": "https://storage.rideswift.com/drivers/rajesh.jpg",
+      "status": "APPROVED",
+      "user": {
+        "uid": "usr-drv-001",
+        "displayId": "DRV-10023",
+        "fullName": "Rajesh Kumar",
+        "merchantId": "mer-alpha-123"
+      }
+    },
+    "documents": []
+  }
+}
+```
+
+---
+
+### 9. Update Vehicle
+
+Modifies specifications, registration date, photos, or driver binding.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/vehicles/update/:id`
+
+#### Request Body
+
+```json
+{
+  "vehicleModel": "Honda City 2023 ZX",
+  "vehiclePlateNo": "MH-02-CB-1234",
+  "fuelType": "HYBRID"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Allowed Enums | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `vehiclePlateNo` | `String` | No | Alphanumeric | License plate number. |
+| `vehicleCategoryId`| `String (UUID)` | No | Valid Category ID | Category reclassification. |
+| `rcNo` | `String` | No | Alphanumeric | Registration Certificate number. |
+| `vehicleModel` | `String` | No | String | Updated model name. |
+| `fuelType` | `String` | No | `PETROL`, `DIESEL`, `CNG`, `ELECTRIC`, `HYBRID` | Fuel type. |
+| `registrationType` | `String` | No | `COMMERCIAL`, `PRIVATE` | Registration type. |
+| `vehicleRegistrationDate` | `ISO Date`| No | Valid Date | Checked against `minAllowedYear`. |
+| `driverId` | `String (UUID)` | No | Valid Driver ID | Reassigns driver if changed. |
+
+#### Business Logic
+- If `driverId` is changed, unbinds former driver and attaches new driver atomically.
+- Records `UPDATE_VEHICLE` audit log with before and after snapshots.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Vehicle updated successfully",
+  "data": {
+    "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+    "vehiclePlateNo": "MH-02-CB-1234",
+    "vehicleModel": "Honda City 2023 ZX",
+    "fuelType": "HYBRID",
+    "isActive": true
+  }
+}
+```
+
+---
+
+### 10. Toggle Vehicle Active / Blocked Status
+
+Enables, disables, or maintenance-blocks a vehicle.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/vehicles/status/:id`
+
+#### Request Body
+
+```json
+{
+  "isActive": false
+}
+```
+
+#### Business Logic
+- When a vehicle is deactivated (`isActive: false`):
+  - Any mapped driver is immediately unassigned (`driverProfile.vehicleId = null`) so the driver is not stranded with an un-dispatchable vehicle.
+- Emits `BLOCK_VEHICLE` or `UNBLOCK_VEHICLE` audit log.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Vehicle blocked successfully",
+  "data": {
+    "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+    "isActive": false,
+    "driverProfile": null
+  }
+}
+```
+
+---
+
+### 11. Assign Driver to Vehicle
+
+Binds a free, merchant-owned driver to an unassigned vehicle.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/vehicles/assign-driver/:id`
+
+#### Request Body
+
+```json
+{
+  "driverId": "drv-9821-4431-89ab"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `driverId` | `String (UUID)` | **Yes** | ID of the driver to assign. |
+
+#### Business Logic
+- Verifies vehicle has no active driver attached.
+- Verifies target driver belongs to the same merchant tenant (`user.merchantId === req.merchantId`).
+- Verifies driver has `isMerchantOwned === true`.
+- Verifies driver is not currently assigned to another vehicle.
+- Updates `driverProfile.vehicleId = vehicleId` and logs `ASSIGN_VEHICLE_DRIVER`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver assigned successfully",
+  "data": {
+    "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+    "driverProfile": {
+      "driverId": "drv-9821-4431-89ab",
+      "firstName": "Rajesh",
+      "lastName": "Kumar",
+      "status": "APPROVED"
+    }
+  }
+}
+```
+
+---
+
+### 12. Unassign Driver from Vehicle
+
+Detaches the currently mapped driver from the vehicle.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/vehicles/unassign-driver/:id`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | Yes | Vehicle ID. |
+
+#### Business Logic
+- Checks if a driver is currently assigned. If none, returns 400.
+- Sets `driverProfile.vehicleId = null` within a transaction and logs `UNASSIGN_VEHICLE_DRIVER`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver unassigned successfully",
+  "data": {
+    "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+    "driverProfile": null
+  }
+}
+```
+
+---
+
+### 13. Change Vehicle Driver (Atomic Reassignment)
+
+Swaps the assigned driver with another merchant driver in a single atomic transaction.
+
+- **Method**: `PATCH`
+- **Path**: `/v1/merchant/vehicles/change-driver/:id`
+
+#### Request Body
+
+```json
+{
+  "driverId": "drv-7712-8821-44ba"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `driverId` | `String (UUID)` | **Yes** | ID of the new driver (also accepts `newDriverId`). |
+
+#### Business Logic
+- Vehicle must be active (`isActive: true`).
+- A driver must currently be assigned (otherwise call `assign-driver`).
+- Target driver must be different from the currently assigned driver.
+- Atomically sets previous driver's `vehicleId = null` and new driver's `vehicleId = vehicleId`.
+- Logs `CHANGE_VEHICLE_DRIVER` with previous and new driver IDs in audit trail.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver changed successfully",
+  "data": {
+    "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+    "driverProfile": {
+      "driverId": "drv-7712-8821-44ba",
+      "firstName": "Vikram",
+      "lastName": "Singh",
+      "status": "APPROVED"
+    }
+  }
+}
+```
+
+---
+
+### 14. Export Merchant Vehicles
+
+Exports up to 1000 fleet vehicle records matching filter criteria for reporting.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/vehicles/export`
+
+#### Query Parameters
+- Supports identical query parameters as `/get-all` (`status`, `search`).
+- Returns raw array of formatted vehicle objects suitable for CSV/XLSX generation.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Vehicles exported successfully",
+  "data": [
+    {
+      "vehicleId": "f784d142-b912-4c28-9710-8bfe39841f32",
+      "vehiclePlateNo": "MH-02-CB-1234",
+      "rcNo": "RC-MH02-998822",
+      "vehicleModel": "Honda City 2022 V",
+      "fuelType": "PETROL",
+      "registrationType": "COMMERCIAL",
+      "isActive": true
+    }
+  ]
+}
+```
+
+---
+
+### 15. Submit Category Suggestion to Admin
+
+Allows merchants to formally propose a new vehicle category (e.g., "Luxury EV Sedan", "Refrigerated Van") to platform super administrators.
+
+- **Method**: `POST`
+- **Path**: `/v1/merchant/vehicles/category-suggestions`
+
+#### Request Body
+
+```json
+{
+  "name": "Electric Luxury Van",
+  "vehicleType": "FOUR_WHEELER",
+  "seatingCapacity": 7,
+  "description": "High-capacity electric passenger vans for corporate transport",
+  "vehicleImage": "https://storage.rideswift.com/suggestions/van.png",
+  "vehicleIcon": "https://storage.rideswift.com/suggestions/van-icon.png"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Allowed Enums | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `name` | `String` | **Yes** | Non-empty text | Proposed category name. |
+| `vehicleType` | `String` | **Yes** | `TWO_WHEELER`, `THREE_WHEELER`, `FOUR_WHEELER` | Vehicle class. |
+| `seatingCapacity` | `Integer` | No | `1 - 60` | Recommended seating. |
+| `description` | `String` | No | Text | Justification and merchant use case. |
+| `vehicleImage` | `String (URL)` | No | URL | Sample vehicle photo. |
+| `vehicleIcon` | `String (URL)` | No | URL | Sample category icon. |
+
+#### Business Logic
+- Checks if the category name already exists in `VehicleCategoryMaster` (case-insensitive).
+- Checks if an identical pending suggestion already exists in `VehicleCategorySuggestion`.
+- Creates suggestion with `status: "PENDING"`.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Category suggestion submitted successfully",
+  "data": {
+    "id": "sug-7782-9912-ab",
+    "merchantId": "mer-alpha-123",
+    "name": "Electric Luxury Van",
+    "vehicleType": "FOUR_WHEELER",
+    "seatingCapacity": 7,
+    "description": "High-capacity electric passenger vans for corporate transport",
+    "status": "PENDING",
+    "createdAt": "2026-09-21T13:10:00.000Z"
+  }
+}
+```
+
+---
+
+### 16. Get Category Suggestions List
+
+Fetches the history of category suggestions submitted by this merchant.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/vehicles/category-suggestions`
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Enums | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `page` | `Integer` | No | `1` | `1+` | Pagination page number. |
+| `limit` | `Integer` | No | `10` | `1 - 50` | Suggestions per page. |
+| `status` | `String` | No | `undefined` | `PENDING`, `APPROVED`, `REJECTED` | Status filter. |
+| `search` | `String` | No | `""` | Any text | Matches category suggestion name. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Category suggestions list fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "sug-7782-9912-ab",
+        "merchantId": "mer-alpha-123",
+        "name": "Electric Luxury Van",
+        "vehicleType": "FOUR_WHEELER",
+        "seatingCapacity": 7,
+        "status": "PENDING",
+        "createdAt": "2026-09-21T13:10:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 17. Get Category Suggestion Details
+
+Retrieves details and review notes for a specific category suggestion.
+
+- **Method**: `GET`
+- **Path**: `/v1/merchant/vehicles/category-suggestions/:id`
+
+#### URL Parameters
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `String (UUID)` | Yes | Suggestion ID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Category suggestion details fetched successfully",
+  "data": {
+    "id": "sug-7782-9912-ab",
+    "merchantId": "mer-alpha-123",
+    "name": "Electric Luxury Van",
+    "vehicleType": "FOUR_WHEELER",
+    "seatingCapacity": 7,
+    "description": "High-capacity electric passenger vans for corporate transport",
+    "status": "APPROVED",
+    "adminComment": "Approved. Master vehicle category created.",
+    "createdAt": "2026-09-21T13:10:00.000Z",
+    "updatedAt": "2026-09-21T13:30:00.000Z"
+  }
+}
+```

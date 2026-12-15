@@ -1,0 +1,802 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Auth" />
+
+# Passenger Authentication & Session Management
+
+The **Passenger Authentication Module** provides enterprise-grade identity lifecycle management for mobile riders and web application passengers. It supports Firebase Phone OTP authentication, rapid developer test logins, social OAuth (Google & Facebook), email credentials with one-time verification pins, automated session tracking with multi-device conflict resolution, and dual password recovery flows (6-digit mobile OTPs and web magic reset links).
+
+---
+
+## Architectural Gates & Security Middlewares
+
+The endpoints under `/v1/auth` are governed by enterprise security mechanisms:
+- **Public Role Restriction:** Authentication is strictly scoped to public consumer roles (`PASSENGER` and `DRIVER`). Administrative and merchant roles are rejected with `403 Forbidden` (`"Merchant public auth is not allowed here"`).
+- **Multi-Tenant Scoping:** New user registrations automatically resolve and bind to the active tenant context via `merchantId` header or domain origin.
+- **Single-Session Invalidation:** When a user logs in from a new device, previous active session tokens are invalidated and real-time socket events notify the previous client to disconnect.
+- **Active Account Gatekeeper (`requireActiveAccount()`):** Suspended, blocked, or soft-deleted passenger accounts are rejected at middleware boundaries with `403 Forbidden`.
+
+---
+
+## 1. Mobile & Phone Authentication APIs
+
+### 1.1 Firebase Phone Sign-In & Registration
+
+`POST /v1/auth/phone/firebase-signin`
+
+Authenticates a mobile passenger using a verified Firebase Phone OTP ID token. Automatically provisions a new passenger record if the phone number does not exist, binds the tenant context, and issues an active app session.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "idToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6IjFhMmIzY...firebase_id_token",
+  "role": "PASSENGER",
+  "merchantId": "mer_491823aabbcc",
+  "deviceToken": "fcm_token_c89a0b1c2d3e4f5",
+  "deviceType": "ANDROID",
+  "appVersion": "1.4.2"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `idToken` | `string` | **Required** | None | Valid Firebase JWT | Firebase authentication ID token received after verifying SMS OTP on the client. |
+| `role` | `string` | **Required** | None | `PASSENGER`, `DRIVER` | Intended client application role. Only consumer roles allowed. |
+| `merchantId` | `string` | Optional | None | Valid Merchant UUID | Tenant organization identifier to bind new registrations. |
+| `deviceToken` | `string` | Optional | None | FCM Token string | Firebase Cloud Messaging device registration token for push notifications. |
+| `deviceType` | `string` | Optional | None | `ANDROID`, `IOS`, `WEB` | Operating platform of the client device. |
+| `appVersion` | `string` | Optional | None | Semver string (e.g. `1.4.2`) | Client application build version for compatibility auditing. |
+
+#### Business Logic
+- Verifies `idToken` cryptographically with the Firebase Admin SDK.
+- Extracts the verified E.164 format `phone_number` (e.g. `+919876543210`).
+- Validates that `role` belongs strictly to `['PASSENGER', 'DRIVER']`. Returns `403 Forbidden` if administrative roles are requested.
+- Queries `User` table for matching `phoneNo`.
+- **New User Creation:** If the phone number is not found, automatically provisions a new `User` record with `provider: 'MOBILE'`, generates a human-readable display ID (e.g. `USR-91823412`), and assigns `merchantId`.
+- **Cross-Tenant Guard:** If user exists under a different merchant and strict tenant separation is active, returns `400 Bad Request` (`"User already exists"`).
+- Creates an active `AppSession` record, generates an application JWT bearer token, and triggers socket notification `notifySessionsReplaced` to disconnect conflicting sessions.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Authentication successful",
+  "data": {
+    "user": {
+      "uid": "usr_c89123aabbcc",
+      "displayId": "USR-100452",
+      "phoneNo": "+919876543210",
+      "email": null,
+      "fullName": null,
+      "provider": "MOBILE",
+      "userRole": "PASSENGER",
+      "merchantId": "mer_491823aabbcc",
+      "isPhoneVerified": true,
+      "isEmailVerified": false,
+      "status": "ACTIVE",
+      "createdAt": "2026-03-21T10:00:00.000Z"
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOiJ1c3JfYzg5MTIzYWFiYmNjIiwicm9sZSI6IlBBU1NFTkdFUiIsIm1lcmNoYW50SWQiOiJtZXJfNDkxODIzYWFiYmNjIiwic2Vzc2lvbklkIjoic2Vzc18wMDEiLCJpYXQiOjE3NzQxOTI4MDAsImV4cCI6MTc3Njc4NDgwMH0.signature"
+  }
+}
+```
+
+---
+
+### 1.2 Developer & QA Test Login
+
+`POST /v1/auth/phone/test-login`
+
+Simulates authentication for non-production environments and automated mobile app testing without invoking third-party SMS gateways.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "phoneNo": "9876543210",
+  "role": "PASSENGER",
+  "merchantId": "mer_491823aabbcc",
+  "deviceToken": "fcm_test_device_token_001",
+  "deviceType": "ANDROID"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `phoneNo` | `string` | **Required** | None | 10-digit mobile number | Passenger mobile phone number. |
+| `role` | `string` | **Required** | None | `PASSENGER`, `DRIVER` | Public consumer role. |
+| `merchantId` | `string` | Optional | None | Valid Merchant UUID | Scopes test user to target merchant. |
+| `deviceToken` | `string` | Optional | None | String | Optional device token for testing push dispatches. |
+| `deviceType` | `string` | Optional | None | `ANDROID`, `IOS`, `WEB` | Client test device type. |
+
+#### Business Logic
+- Validates 10-digit phone number format and required fields.
+- Checks if user exists. If not, creates a test user with `provider: 'MOBILE'` and default active status.
+- Issues active session and JWT app token directly without Firebase verification.
+- Returns `403 Forbidden` if invoked for administrative roles.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Test login successful",
+  "data": {
+    "user": {
+      "uid": "usr_test_998877",
+      "displayId": "USR-109988",
+      "phoneNo": "9876543210",
+      "email": null,
+      "fullName": "Test Passenger",
+      "provider": "MOBILE",
+      "userRole": "PASSENGER",
+      "merchantId": "mer_491823aabbcc",
+      "isPhoneVerified": true,
+      "isEmailVerified": false,
+      "status": "ACTIVE"
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOiJ1c3JfdGVzdF85OTg4NzciLCJyb2xlIjoiUEFTU0VOR0VSIiwic2Vzc2lvbklkIjoic2Vzc190ZXN0XzAxIn0.test_signature"
+  }
+}
+```
+
+---
+
+## 2. Email Authentication & Verification APIs
+
+### 2.1 Passenger Email Sign-Up
+
+`POST /v1/auth/signup-email`
+
+Initiates passenger registration using email and password. If the tenant enforces email OTP verification, generates a 6-digit PIN and sends it to the user's inbox; otherwise creates the account immediately.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "priya.sharma@example.com",
+  "password": "SecurePassword@123",
+  "role": "PASSENGER",
+  "phoneNo": "9811223344",
+  "fullName": "Priya Sharma",
+  "referralCode": "RAVI4821",
+  "merchantId": "mer_491823aabbcc"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email format | Passenger personal email address. Must be unique. |
+| `password` | `string` | **Required** | Min: 6 characters | Account login secret password. |
+| `role` | `string` | **Required** | `PASSENGER`, `DRIVER` | Intended consumer role. |
+| `phoneNo` | `string` | Optional | 10 digits | Mobile contact number. |
+| `fullName` | `string` | Optional | Max: 100 characters | Passenger full legal name. |
+| `referralCode` | `string` | Optional | Alphanumeric | Referrer's code (`referredByCode` alias supported). |
+| `merchantId` | `string` | Optional | UUID | Tenant merchant identifier. |
+
+#### Business Logic
+- Validates email syntax and confirms no existing account uses this email address (returns `400 Bad Request` if duplicate).
+- If `referralCode` or `referredByCode` is passed, validates code against tenant referral program and links inviter in `Referral` table upon creation.
+- Checks tenant setting `emailOtpAuth`:
+  - **If OTP is required:** Generates a random 6-digit numeric OTP, stores the bcrypt hash with a 10-minute expiration (`expiresAt`), and dispatches an HTML email containing the verification code.
+  - **If OTP is disabled:** Hashes the password using bcrypt (10 rounds), creates the `User` and `PassengerProfile` records immediately with an auto-generated unique referral code, links `referredBy`, records the referral transaction, and returns an authenticated JWT session.
+
+#### Response Preview (`200 OK`) — Direct Sign-Up (Public Roles / OTP Disabled)
+
+```json
+{
+  "status": true,
+  "message": "Email verified and user registered successfully.",
+  "data": {
+    "user": {
+      "uid": "usr_e12938aabbcc",
+      "displayId": "USR-100492",
+      "email": "priya.sharma@example.com",
+      "phoneNo": "9811223344",
+      "fullName": "Priya Sharma",
+      "firstName": "Priya",
+      "lastName": "Sharma",
+      "provider": "EMAIL",
+      "userRole": "PASSENGER",
+      "merchantId": "mer_491823aabbcc",
+      "isEmailVerified": true,
+      "isPhoneVerified": false,
+      "referralCode": "PRIY9182",
+      "referredBy": "RAVI4821",
+      "rewardCoins": 0,
+      "onboardingStatus": true
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOiJ1c3JfZTEyOTM4YWFiYmNjIiwicm9sZSI6IlBBU1NFTkdFUiIsInNlc3Npb25JZCI6InNlc3NfMDIifQ.signature"
+  }
+}
+```
+
+---
+
+### 2.2 Verify Email OTP & Complete Registration
+
+`POST /v1/auth/verify-email-otp`
+
+Validates the 6-digit email confirmation code, verifies account credentials, and finalizes passenger account creation with optional referral linking.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "priya.sharma@example.com",
+  "otp": "481920",
+  "password": "SecurePassword@123",
+  "role": "PASSENGER",
+  "phoneNo": "9811223344",
+  "fullName": "Priya Sharma",
+  "referralCode": "RAVI4821",
+  "merchantId": "mer_491823aabbcc"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email | Target email address that received the OTP. |
+| `otp` | `string` | **Required** | 6 digits | The 6-digit numeric verification code. |
+| `password` | `string` | **Required** | Min: 6 characters | The user's intended password to be hashed. |
+| `role` | `string` | **Required** | `PASSENGER`, `DRIVER` | Public consumer role. |
+| `phoneNo` | `string` | Optional | 10 digits | Mobile contact number. |
+| `fullName` | `string` | Optional | String | Passenger full name. |
+| `referralCode` | `string` | Optional | Alphanumeric | Referrer's code (`referredByCode` alias supported). |
+| `merchantId` | `string` | Optional | UUID | Tenant merchant identifier. |
+
+#### Business Logic
+- Queries `Otp` table for active records matching `email` where `expiresAt > now()`. Returns `400 Bad Request` if missing or expired.
+- Compares supplied `otp` with stored `otpHash` using bcrypt. Returns `400 Bad Request` (`"Invalid OTP"`) if incorrect.
+- If `referralCode` is provided, validates code against tenant referral program and creates a row in `Referral` linking the referrer.
+- Hashes password using bcrypt (10 rounds).
+- Creates `User` record with `isEmailVerified: true`, `provider: 'EMAIL'`, auto-generates display ID and unique passenger referral code, and marks `onboardingStatus: true`.
+- Marks the consumed OTP record as used (`used: true`) to prevent replay attacks.
+- Issues app session and JWT token.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Email verified and user registered successfully.",
+  "data": {
+    "user": {
+      "uid": "usr_e12938aabbcc",
+      "displayId": "USR-100492",
+      "email": "priya.sharma@example.com",
+      "phoneNo": "9811223344",
+      "fullName": "Priya Sharma",
+      "firstName": "Priya",
+      "lastName": "Sharma",
+      "provider": "EMAIL",
+      "userRole": "PASSENGER",
+      "merchantId": "mer_491823aabbcc",
+      "isEmailVerified": true,
+      "isPhoneVerified": false,
+      "referralCode": "PRIY9182",
+      "referredBy": "RAVI4821",
+      "rewardCoins": 0,
+      "onboardingStatus": true
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOiJ1c3JfZTEyOTM4YWFiYmNjIiwicm9sZSI6IlBBU1NFTkdFUiIsInNlc3Npb25JZCI6InNlc3NfMDIifQ.signature"
+  }
+}
+```
+
+---
+
+### 2.3 Email & Password Sign-In
+
+`POST /v1/auth/signin-email`
+
+Authenticates an existing passenger using email and password credentials.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "priya.sharma@example.com",
+  "password": "SecurePassword@123",
+  "role": "PASSENGER",
+  "merchantId": "mer_491823aabbcc"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email | Registered passenger email address. |
+| `password` | `string` | **Required** | Min: 6 characters | Account secret password. |
+| `role` | `string` | Optional | `PASSENGER`, `DRIVER` | Intended consumer role. |
+| `merchantId` | `string` | Optional | UUID | Optional tenant merchant scoping. |
+
+#### Business Logic
+- Queries `User` by `email`. Returns `400 Bad Request` (`"User not found or password not registered"`) if account does not exist or was registered purely via third-party OAuth without a password.
+- Verifies password against stored bcrypt hash. Returns `400 Bad Request` (`"Invalid credentials"`) if mismatched.
+- Evaluates `isActiveAccount(user)`. If account is inactive or blocked, returns `403 Forbidden` (`"Your account is inactive or suspended"`).
+- Restricts authentication strictly to consumer roles (`PASSENGER`, `DRIVER`).
+- Issues new app session and returns JWT token.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Sign in successful.",
+  "data": {
+    "user": {
+      "uid": "usr_e12938aabbcc",
+      "displayId": "USR-100492",
+      "email": "priya.sharma@example.com",
+      "phoneNo": "9811223344",
+      "fullName": "Priya Sharma",
+      "provider": "EMAIL",
+      "userRole": "PASSENGER",
+      "merchantId": "mer_491823aabbcc",
+      "isEmailVerified": true,
+      "status": "ACTIVE"
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOiJ1c3JfZTEyOTM4YWFiYmNjIiwicm9sZSI6IlBBU1NFTkdFUiIsInNlc3Npb25JZCI6InNlc3NfMDMifQ.signature"
+  }
+}
+```
+
+---
+
+## 3. Social OAuth Authentication APIs
+
+### 3.1 Social Sign-In (Google & Facebook)
+
+`POST /v1/auth/social`
+
+Authenticates passengers using third-party OAuth providers via Firebase ID token tokens.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "idToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6IjFh...google_or_facebook_token",
+  "provider": "GOOGLE",
+  "role": "PASSENGER",
+  "merchantId": "mer_491823aabbcc"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `idToken` | `string` | **Required** | Firebase OAuth Token | Verified token issued by client-side Google or Facebook SDK. |
+| `provider` | `string` | **Required** | `GOOGLE`, `FACEBOOK` | OAuth service identity provider. |
+| `role` | `string` | Optional | `PASSENGER`, `DRIVER` | Defaults to `PASSENGER`. |
+| `merchantId` | `string` | Optional | UUID | Tenant merchant identifier. |
+
+#### Business Logic
+- Verifies `idToken` with Firebase Admin SDK and resolves provider identity (`GOOGLE` or `FACEBOOK`).
+- Extracts verified `email`, `name`, and provider UID.
+- Checks if user exists by email or provider ID.
+- If user does not exist, automatically provisions a new `User` record with `provider: 'GOOGLE'` or `provider: 'FACEBOOK'`, sets `isEmailVerified: true`, and assigns display ID.
+- Confirms account is active. Returns `403 Forbidden` if blocked.
+- Issues app session and JWT token.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Authentication successful",
+  "data": {
+    "user": {
+      "uid": "usr_soc_881920aabb",
+      "displayId": "USR-100511",
+      "email": "rohit.mehta@gmail.com",
+      "phoneNo": null,
+      "fullName": "Rohit Mehta",
+      "provider": "GOOGLE",
+      "userRole": "PASSENGER",
+      "merchantId": "mer_491823aabbcc",
+      "isEmailVerified": true,
+      "status": "ACTIVE"
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOiJ1c3Jfc29jXzg4MTkyMGFhYmIiLCJyb2xlIjoiUEFTU0VOR0VSIiwic2Vzc2lvbklkIjoic2Vzc18wNCJ9.signature"
+  }
+}
+```
+
+---
+
+## 4. Session State & Account Security APIs
+
+### 4.1 Get Authenticated User Session Profile
+
+`GET /v1/auth/me`
+
+Validates bearer JWT token, resolves current session context, and retrieves authenticated user profile details.
+
+#### Headers
+
+| Header | Type | Required | Description |
+|---|---|---|---|
+| `Authorization` | `string` | **Required** | Format: `Bearer <jwt_token>` |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Verified by `authMiddleware` and `requireActiveAccount()`.
+- Queries `User` table for caller's `uid`.
+- Strips sensitive fields (removes `password` hash and internal RBAC permission matrices).
+- Returns profile alongside resolved `authContext` containing tenant ID and role.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "User profile fetched successfully.",
+  "data": {
+    "user": {
+      "uid": "usr_e12938aabbcc",
+      "displayId": "USR-100492",
+      "email": "priya.sharma@example.com",
+      "phoneNo": "9811223344",
+      "fullName": "Priya Sharma",
+      "provider": "EMAIL",
+      "userRole": "PASSENGER",
+      "merchantId": "mer_491823aabbcc",
+      "isEmailVerified": true,
+      "isPhoneVerified": false,
+      "status": "ACTIVE",
+      "createdAt": "2026-03-21T10:00:00.000Z"
+    },
+    "authContext": {
+      "role": "PASSENGER",
+      "merchantId": "mer_491823aabbcc"
+    }
+  }
+}
+```
+
+---
+
+### 4.2 Sign Out & Invalidate Session
+
+`POST /v1/auth/signout`
+
+Terminates the active user session and invalidates the authentication token across backend services.
+
+#### Headers
+
+| Header | Type | Required | Description |
+|---|---|---|---|
+| `Authorization` | `string` | **Required** | Format: `Bearer <jwt_token>` |
+
+#### Request Body (`application/json`)
+
+This endpoint takes an optional request body or empty object `{}`.
+
+#### Business Logic
+- Extracts caller's `sessionId` from verified JWT.
+- Removes active session record from the database.
+- Broadcasts session revocation to terminate real-time socket connections.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Signed out successfully.",
+  "data": null
+}
+```
+
+---
+
+### 4.3 Change Account Password
+
+`POST /v1/auth/change-password`
+
+Permits an authenticated passenger to update their secret password by providing their current password.
+
+#### Headers
+
+| Header | Type | Required | Description |
+|---|---|---|---|
+| `Authorization` | `string` | **Required** | Format: `Bearer <jwt_token>` |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "oldPassword": "SecurePassword@123",
+  "newPassword": "NewPassword@456",
+  "confirmPassword": "NewPassword@456"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `oldPassword` | `string` | **Required** | Current secret | Passenger current password. |
+| `newPassword` | `string` | **Required** | Min: 6 characters | New intended password. |
+| `confirmPassword` | `string` | **Required** | Must match `newPassword` | Password verification confirmation. |
+
+#### Business Logic
+- Requires valid bearer authentication token.
+- Fetches user record and validates `oldPassword` against stored bcrypt hash. Returns `400 Bad Request` if incorrect.
+- Confirms `newPassword === confirmPassword`.
+- Rehashes `newPassword` with bcrypt (10 rounds) and updates `User.password`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Password changed successfully.",
+  "data": null
+}
+```
+
+---
+
+## 5. Mobile App OTP Password Recovery APIs
+
+### 5.1 Request Password Reset OTP
+
+`POST /v1/auth/forgot-password`
+
+Dispatches a 6-digit numeric verification OTP to the passenger's registered email address for mobile app password recovery.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "priya.sharma@example.com"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email | Registered passenger email address. |
+
+#### Business Logic
+- Confirms user exists with this email address. Returns `400 Bad Request` (`"User not found"`) if missing.
+- Generates 6-digit numeric OTP and stores bcrypt hash with 10-minute expiry in `Otp` table.
+- Dispatches transactional password recovery email containing the code.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "OTP sent to your email successfully.",
+  "data": {
+    "email": "priya.sharma@example.com"
+  }
+}
+```
+
+---
+
+### 5.2 Verify Password Reset OTP
+
+`POST /v1/auth/verify-otp`
+
+Validates the 6-digit verification code before permitting new password submission.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "priya.sharma@example.com",
+  "otp": "839201"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email | Email that received the reset code. |
+| `otp` | `string` | **Required** | 6 digits | The 6-digit verification PIN. |
+
+#### Business Logic
+- Checks active OTP record in database where `expiresAt > now()`.
+- Validates hash match. If valid, returns verification confirmation flag.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "OTP verified successfully.",
+  "data": {
+    "email": "priya.sharma@example.com",
+    "verified": true
+  }
+}
+```
+
+---
+
+### 5.3 Submit New Password via OTP
+
+`POST /v1/auth/reset-password`
+
+Sets a new account password by providing the verified OTP alongside the new secret.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "priya.sharma@example.com",
+  "otp": "839201",
+  "newPassword": "NewSecurePassword@789",
+  "confirmPassword": "NewSecurePassword@789"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email | Target passenger account email. |
+| `otp` | `string` | **Required** | 6 digits | Previously verified reset OTP. |
+| `newPassword` | `string` | **Required** | Min: 6 characters | New intended account password. |
+| `confirmPassword` | `string` | **Required** | Must match `newPassword` | New password confirmation. |
+
+#### Business Logic
+- Re-verifies OTP record to ensure code was not tampered with.
+- Hashes `newPassword` using bcrypt (10 rounds).
+- Updates `User.password` and deletes the consumed OTP record.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Password reset successfully.",
+  "data": null
+}
+```
+
+---
+
+## 6. Web Portal Magic Link Password Recovery APIs
+
+### 6.1 Request Magic Password Reset Link
+
+`POST /v1/auth/forgot/password/link`
+
+Generates a cryptographically signed reset token and dispatches a web-based reset link email.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "email": "priya.sharma@example.com",
+  "onboarding": false
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `email` | `string` | **Required** | Valid email | Target passenger or staff account email. |
+| `onboarding` | `boolean` | Optional | `true` or `false` | Set to `true` when initiating initial password setup during onboarding. |
+
+#### Business Logic
+- Queries user by email.
+- Encodes token payload containing `email`, `role`, requester IP, and timestamp.
+- Signs token using secret key with 1-hour expiration.
+- Dispatches transactional email containing link: `https://app.metrofleet.com/reset-password?token=<jwt_token>`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Password reset link sent to your email.",
+  "data": null
+}
+```
+
+---
+
+### 6.2 Verify Magic Reset Token
+
+`POST /v1/auth/forgot/password/verify-token`
+
+Validates token signature and expiration when the passenger clicks the reset link in their email.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6InByaXlhLnNoYXJtYUBleGFtcGxlLmNvbSIsInJvbGUiOiJwYXNzZW5nZXIiLCJpcCI6IjEwMy4yMS4yNDQuMiIsInRzIjoxNzc0MTkyODAwLCJpYXQiOjE3NzQxOTI4MDAsImV4cCI6MTc3NDE5NjQwMH0.signature"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `token` | `string` | **Required** | JWT reset token extracted from URL query parameter. |
+
+#### Business Logic
+- Validates cryptographic signature and verifies token has not expired (`exp > now()`).
+- Checks `PasswordReset` table to confirm token was not already consumed. Returns `400 Bad Request` if already used.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Token is valid.",
+  "data": {
+    "valid": true,
+    "email": "priya.sharma@example.com"
+  }
+}
+```
+
+---
+
+### 6.3 Submit New Password via Magic Token
+
+`POST /v1/auth/forgot/password`
+
+Applies new password using the validated web magic link token.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6InByaXlhLnNoYXJtYUBleGFtcGxlLmNvbSIsInJvbGUiOiJwYXNzZW5nZXIiLCJpcCI6IjEwMy4yMS4yNDQuMiIsInRzIjoxNzc0MTkyODAwLCJpYXQiOjE3NzQxOTI4MDAsImV4cCI6MTc3NDE5NjQwMH0.signature",
+  "newPassword": "FinalSecurePassword@2026",
+  "confirmPassword": "FinalSecurePassword@2026",
+  "onboarding": false
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `token` | `string` | **Required** | Valid JWT token | Magic link reset token. |
+| `newPassword` | `string` | **Required** | Min: 6 characters | New intended account password. |
+| `confirmPassword` | `string` | **Required** | Must match `newPassword` | Password verification confirmation. |
+| `onboarding` | `boolean` | Optional | `true` or `false` | Updates employee status to `ACTIVE` if onboarding. |
+
+#### Business Logic
+- Validates token signature and checks that passwords match.
+- Hashes `newPassword` using bcrypt.
+- Updates `User.password` in a database transaction.
+- Records token in `PasswordReset` table with `used: true` to prevent any further use of the token.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Password reset successfully.",
+  "data": null
+}
+```

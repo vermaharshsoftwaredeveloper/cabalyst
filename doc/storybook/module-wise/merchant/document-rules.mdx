@@ -1,0 +1,497 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Document Rules" />
+
+# Merchant Document Compliance & Onboarding Rules
+
+The **Merchant Document Rules Module** empowers merchant operators to configure custom KYC, licensing, and compliance requirements for driver onboarding and vehicle fleet enrollment. Each merchant can define target compliance criteria, specify which documents require dual-sided photo uploads, enforce expiration tracking, and restrict document edits once verified.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/document-rules` are secured by enterprise security middlewares:
+- `authMiddleware`: Validates JWT token from the bearer authorization header and extracts `req.user`.
+- `requireActiveAccount()`: Verifies that the merchant operator account is active and in good standing.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts configuration to authorized operational staff.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant isolation.
+- `requireMerchantWebAccess()`: Verifies that the tenant's plan grants Web Dashboard capabilities.
+- `requireMerchantOperation('DOCUMENT_MANAGEMENT', 'read' | 'create' | 'update' | 'delete')`: Enforces granular capability flags.
+
+---
+
+## 1. Document Rules Overview & Operational Impact
+
+When drivers register or vehicles are onboarded under a merchant tenant, the system dynamically queries the tenant's active document rules:
+- **`DRIVER` Target Type**: Enforces personal compliance checks (e.g. Driving License, Police Clearance Certificate, Aadhaar card).
+- **`VEHICLE` Target Type**: Enforces vehicle roadworthiness compliance (e.g. Registration Certificate, Commercial Taxi Permit, Comprehensive Insurance, Pollution Under Control certificate).
+- **Runtime Submission Enforcements**:
+  - `isRequired`: Driver onboarding cannot reach verification until this item is submitted.
+  - `isEditable`: When `false`, drivers cannot re-upload or tamper with approved documents without administrative approval.
+  - `frontImageRequired` & `backImageRequired`: Enforces single vs dual-sided photo uploads.
+  - `expiryRequired`: Prompts the driver for an expiration date and activates automated expiry reminder notifications.
+  - `documentNumberRequired`: Prompts for the license or registration number and validates alphanumeric format.
+
+---
+
+## 2. Document Rules APIs
+
+### 2.1 List All Document Rules
+
+`GET /v1/merchant/document-rules/get-all`
+
+Retrieves a paginated catalog of driver and vehicle document rules configured under this merchant.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Rules per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive filter matching rule name or item title. |
+| `targetType` | `string` | Optional | None | `DRIVER`, `VEHICLE` | Target entity filter. |
+| `fromDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Lower bound creation timestamp. |
+| `toDate` | `string` | Optional | None | ISO date (`YYYY-MM-DD`) | Upper bound creation timestamp. |
+
+#### Business Logic
+- Scopes lookup strictly to `merchantId`.
+- Eagerly loads associated `items` ordered by `sortOrder: 'asc'`.
+- Returns formatted rule objects with configuration flags.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant document rules fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "id": "rule_drv_dl_01",
+        "name": "Commercial Driving License",
+        "targetType": "DRIVER",
+        "vehicleCategoryId": null,
+        "isActive": true,
+        "items": [
+          {
+            "id": "item_dl_01",
+            "documentKey": "DRIVING_LICENSE",
+            "title": "Commercial Driving License",
+            "isRequired": true,
+            "isEditable": false,
+            "documentNumberRequired": true,
+            "frontImageRequired": true,
+            "backImageRequired": true,
+            "expiryRequired": true,
+            "sortOrder": 1
+          }
+        ],
+        "createdAt": "2026-02-15T10:00:00.000Z",
+        "updatedAt": "2026-02-15T10:00:00.000Z"
+      },
+      {
+        "id": "rule_veh_rc_02",
+        "name": "Vehicle Registration Certificate (RC)",
+        "targetType": "VEHICLE",
+        "vehicleCategoryId": "cat_sedan_01",
+        "isActive": true,
+        "items": [
+          {
+            "id": "item_rc_02",
+            "documentKey": "VEHICLE_RC",
+            "title": "Vehicle Registration Certificate (RC)",
+            "isRequired": true,
+            "isEditable": false,
+            "documentNumberRequired": true,
+            "frontImageRequired": true,
+            "backImageRequired": true,
+            "expiryRequired": true,
+            "sortOrder": 1
+          }
+        ],
+        "createdAt": "2026-02-18T14:30:00.000Z",
+        "updatedAt": "2026-02-18T14:30:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 2,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2.2 Create Document Rule
+
+`POST /v1/merchant/document-rules/create`
+
+Creates a new document compliance rule header along with its item configuration.
+
+#### Multi-Variant Breakdown (Rule 10 Mandate)
+
+---
+
+#### Variant A: `DRIVER` Compliance Rule (Dual-Sided Driving License)
+
+Enforces dual-sided photo upload, license number capture, and future expiration date validation for driver partners.
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Trimmed, non-empty | Rule display title. |
+| `targetType` | `string` | **Required** | Must be `"DRIVER"` | Target compliance entity. |
+| `documentKey` | `string` | Optional | Alphanumeric with underscores (e.g. `"DRIVING_LICENSE"`) | Unique machine key. Auto-generated if omitted. |
+| `isRequired` | `boolean` | Optional | Default `true` | Mandatory requirement flag for driver onboarding. |
+| `isEditable` | `boolean` | Optional | Default `true` | Allows driver to re-upload before approval. |
+| `documentNumberRequired` | `boolean` | Optional | Default `false` | Prompts driver for license/ID number. |
+| `frontImageRequired` | `boolean` | Optional | Default `true` | Requires front photo upload. |
+| `backImageRequired` | `boolean` | Optional | Default `false` | Requires back photo upload. |
+| `expiryRequired` | `boolean` | Optional | Default `false` | Enforces expiration date capture. |
+| `sortOrder` | `integer` | Optional | Integer >= `0` | Display order rank on mobile onboarding checklist. |
+| `isActive` | `boolean` | Optional | Default `true` | Rule active status. |
+
+##### Request Body Preview
+
+```json
+{
+  "title": "Commercial Driving License",
+  "documentKey": "DRIVING_LICENSE",
+  "targetType": "DRIVER",
+  "isRequired": true,
+  "isEditable": false,
+  "documentNumberRequired": true,
+  "frontImageRequired": true,
+  "backImageRequired": true,
+  "expiryRequired": true,
+  "sortOrder": 1,
+  "isActive": true
+}
+```
+
+##### Business Logic
+- Normalizes `targetType` to uppercase.
+- Verifies that `documentKey` and `title` are unique across all rules for this merchant and target type. Returns `400 Bad Request` if duplicate.
+- In a Prisma interactive transaction:
+  1. Creates header row in `MerchantDocumentRule`.
+  2. Creates item specification in `MerchantDocumentRuleItem`.
+  3. Writes an audit entry (`CREATE_DOCUMENT_RULE`) capturing the rule configuration.
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant document rule created successfully.",
+  "data": {
+    "id": "rule_drv_dl_01",
+    "name": "Commercial Driving License",
+    "targetType": "DRIVER",
+    "vehicleCategoryId": null,
+    "isActive": true,
+    "items": [
+      {
+        "id": "item_dl_01",
+        "documentKey": "DRIVING_LICENSE",
+        "title": "Commercial Driving License",
+        "isRequired": true,
+        "isEditable": false,
+        "documentNumberRequired": true,
+        "frontImageRequired": true,
+        "backImageRequired": true,
+        "expiryRequired": true,
+        "sortOrder": 1
+      }
+    ],
+    "createdAt": "2026-03-01T14:00:00.000Z",
+    "updatedAt": "2026-03-01T14:00:00.000Z"
+  }
+}
+```
+
+---
+
+#### Variant B: `VEHICLE` Compliance Rule (Registration Certificate RC)
+
+Enforces vehicle registration document uploads scoped to a specific fleet category.
+
+##### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Trimmed, non-empty | Rule display title. |
+| `targetType` | `string` | **Required** | Must be `"VEHICLE"` | Vehicle compliance rule. |
+| `vehicleCategoryId` | `string` | Optional | Valid Vehicle Category UUID or `null` | Optional restriction to a specific vehicle category (e.g. Sedan). |
+| `documentKey` | `string` | Optional | Alphanumeric (e.g. `"VEHICLE_RC"`) | Unique machine key. |
+| `isRequired` | `boolean` | Optional | Default `true` | Mandatory check for vehicle activation. |
+| `isEditable` | `boolean` | Optional | Default `true` | Editable toggle. |
+| `documentNumberRequired` | `boolean` | Optional | Default `true` | Prompts for vehicle plate / RC number. |
+| `frontImageRequired` | `boolean` | Optional | Default `true` | RC smart card front photo. |
+| `backImageRequired` | `boolean` | Optional | Default `true` | RC smart card back photo. |
+| `expiryRequired` | `boolean` | Optional | Default `true` | Fitness/registration expiry date. |
+| `sortOrder` | `integer` | Optional | Integer >= `0` | Checklist display rank. |
+| `isActive` | `boolean` | Optional | Default `true` | Active status. |
+
+##### Request Body Preview
+
+```json
+{
+  "title": "Vehicle Registration Certificate (RC)",
+  "documentKey": "VEHICLE_RC",
+  "targetType": "VEHICLE",
+  "vehicleCategoryId": "cat_sedan_01",
+  "isRequired": true,
+  "isEditable": false,
+  "documentNumberRequired": true,
+  "frontImageRequired": true,
+  "backImageRequired": true,
+  "expiryRequired": true,
+  "sortOrder": 1,
+  "isActive": true
+}
+```
+
+##### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant document rule created successfully.",
+  "data": {
+    "id": "rule_veh_rc_02",
+    "name": "Vehicle Registration Certificate (RC)",
+    "targetType": "VEHICLE",
+    "vehicleCategoryId": "cat_sedan_01",
+    "isActive": true,
+    "items": [
+      {
+        "id": "item_rc_02",
+        "documentKey": "VEHICLE_RC",
+        "title": "Vehicle Registration Certificate (RC)",
+        "isRequired": true,
+        "isEditable": false,
+        "documentNumberRequired": true,
+        "frontImageRequired": true,
+        "backImageRequired": true,
+        "expiryRequired": true,
+        "sortOrder": 1
+      }
+    ],
+    "createdAt": "2026-03-01T14:05:00.000Z",
+    "updatedAt": "2026-03-01T14:05:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.3 Get Document Rule Details
+
+`GET /v1/merchant/document-rules/details`
+
+Retrieves specifications and item validation flags for a specific document rule.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Rule UUID string | Unique identifier of the rule (`?id=rule_drv_dl_01`). |
+
+#### Business Logic
+- Scopes search strictly to caller's `merchantId`. Returns `404 Not Found` if missing.
+- Returns complete header and items array.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant document rule details fetched successfully.",
+  "data": {
+    "id": "rule_drv_dl_01",
+    "name": "Commercial Driving License",
+    "targetType": "DRIVER",
+    "vehicleCategoryId": null,
+    "isActive": true,
+    "items": [
+      {
+        "id": "item_dl_01",
+        "documentKey": "DRIVING_LICENSE",
+        "title": "Commercial Driving License",
+        "isRequired": true,
+        "isEditable": false,
+        "documentNumberRequired": true,
+        "frontImageRequired": true,
+        "backImageRequired": true,
+        "expiryRequired": true,
+        "sortOrder": 1
+      }
+    ],
+    "createdAt": "2026-03-01T14:00:00.000Z",
+    "updatedAt": "2026-03-01T14:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.4 Update Document Rule
+
+`PUT /v1/merchant/document-rules/update`
+
+Modifies compliance flags, expiration tracking, or editable states of an existing rule.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Valid rule UUID (or `ruleId`) | Target rule identifier. |
+| `title` | `string` | Optional | Non-empty string | Updated rule name. |
+| `documentKey` | `string` | Optional | Alphanumeric key | Updated machine key. |
+| `targetType` | `string` | Optional | `"DRIVER"` or `"VEHICLE"` | Entity type. |
+| `vehicleCategoryId` | `string` | Optional | Valid UUID or `null` | Vehicle category link. |
+| `isRequired` | `boolean` | Optional | `true` or `false` | Mandatory toggle. |
+| `isEditable` | `boolean` | Optional | `true` or `false` | Re-upload permission toggle. |
+| `documentNumberRequired` | `boolean` | Optional | `true` or `false` | Number prompt toggle. |
+| `frontImageRequired` | `boolean` | Optional | `true` or `false` | Front photo upload toggle. |
+| `backImageRequired` | `boolean` | Optional | `true` or `false` | Back photo upload toggle. |
+| `expiryRequired` | `boolean` | Optional | `true` or `false` | Expiry prompt toggle. |
+| `sortOrder` | `integer` | Optional | Integer >= `0` | Order rank. |
+| `isActive` | `boolean` | Optional | `true` or `false` | Active state. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "rule_drv_dl_01",
+  "title": "Commercial Driving License (Heavy Transport)",
+  "backImageRequired": true,
+  "expiryRequired": true,
+  "isEditable": false
+}
+```
+
+#### Business Logic
+- Confirms rule exists under `merchantId`.
+- Updates `MerchantDocumentRule` and `MerchantDocumentRuleItem` atomically inside a database transaction.
+- Writes an audit log entry (`UPDATE_DOCUMENT_RULE`) with old and new values.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant document rule updated successfully.",
+  "data": {
+    "id": "rule_drv_dl_01",
+    "name": "Commercial Driving License (Heavy Transport)",
+    "targetType": "DRIVER",
+    "vehicleCategoryId": null,
+    "isActive": true,
+    "items": [
+      {
+        "id": "item_dl_01",
+        "documentKey": "DRIVING_LICENSE",
+        "title": "Commercial Driving License (Heavy Transport)",
+        "isRequired": true,
+        "isEditable": false,
+        "documentNumberRequired": true,
+        "frontImageRequired": true,
+        "backImageRequired": true,
+        "expiryRequired": true,
+        "sortOrder": 1
+      }
+    ],
+    "updatedAt": "2026-03-01T14:15:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.5 Update Document Rule Status
+
+`PATCH /v1/merchant/document-rules/status`
+
+Enables or pauses a document compliance rule without deleting its configuration.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Rule UUID string | Target rule identifier. |
+| `isActive` | `boolean` | **Required** | `true` or `false` | New active state. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "rule_drv_dl_01",
+  "isActive": false
+}
+```
+
+#### Business Logic
+- Checks if rule already possesses the requested state. Returns `400 Bad Request` if state is redundant.
+- Updates `isActive` in `MerchantDocumentRule`.
+- Logs audit entry (`UPDATE_DOCUMENT_RULE_STATUS`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant document rule status updated successfully.",
+  "data": {
+    "id": "rule_drv_dl_01",
+    "name": "Commercial Driving License (Heavy Transport)",
+    "targetType": "DRIVER",
+    "isActive": false
+  }
+}
+```
+
+---
+
+### 2.6 Delete Document Rule
+
+`DELETE /v1/merchant/document-rules/delete`
+
+Permanently removes a document compliance rule.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Rule UUID string | Target rule identifier to delete. |
+
+#### Request Body Preview
+
+```json
+{
+  "id": "rule_drv_dl_01"
+}
+```
+
+#### Business Logic
+- Verifies rule exists under `merchantId`. Returns `404 Not Found` if missing.
+- **Safety Precondition**: Checks whether any driver (`MerchantDriverDocument`) or vehicle (`MerchantVehicleDocument`) has already uploaded documents against this rule. If active submissions exist, deletion is rejected with `400 Bad Request` (`"Rule cannot be deleted because submissions exist under this rule"`).
+- In a Prisma interactive transaction, deletes rule items and rule header.
+- Logs audit entry (`DELETE_DOCUMENT_RULE`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant document rule deleted successfully.",
+  "data": {
+    "id": "rule_drv_dl_01",
+    "name": "Commercial Driving License (Heavy Transport)"
+  }
+}
+```

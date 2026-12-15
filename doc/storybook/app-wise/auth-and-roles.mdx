@@ -1,0 +1,50 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Merchant Management/App Wise/Auth and Roles" />
+
+# Auth and Roles
+
+## Role split
+
+### Platform roles
+
+- `SUPER_ADMIN`
+- `ADMIN`
+- `STAFF`
+
+### Merchant roles
+
+- `MERCHANT_OWNER`
+- `MERCHANT_ADMIN`
+- `MERCHANT_STAFF`
+
+### App roles
+
+- `PASSENGER`
+- `DRIVER`
+
+## Rules added so far
+
+- Merchant roles are part of RBAC.
+- Public passenger and driver auth paths reject merchant roles.
+- Merchant account state is respected in the auth flow.
+- Tokens and sessions now carry `merchantId` when present.
+
+## What the middleware does
+
+- attaches user data
+- attaches session data
+- attaches `merchantId`
+- attaches merchant entity when possible
+- blocks inactive or blocked merchants
+
+## Why this matters
+
+The auth layer is the first place where tenant safety can be enforced. If auth is wrong, every downstream module becomes risky.
+
+## Next auth work
+
+- merchant dashboard login
+- merchant invite/onboarding flow
+- role-based access for merchant staff screens
+- feature-based access in merchant routes

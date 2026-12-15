@@ -1,0 +1,384 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Safety" />
+
+# Driver Safety, Emergency Contacts & SOS Panic Alarms
+
+The **Driver Safety & SOS Module** provides emergency protection mechanisms for drivers on the road, including trusted family emergency contacts (up to 5 contacts with auto-primary rebalancing), high-priority silent or audible SOS panic triggers with live GPS telemetry, emergency email/SMS dispatches, and incident logs.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All safety endpoints under `/v1/driverSafety` are protected by enterprise middlewares:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Confirms driver account is in good standing.
+- `requireAnyRole(['DRIVER'])`: Restricts endpoint access strictly to registered drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS subscription entitles mobile driver app access.
+
+---
+
+## 1. Trusted Emergency Contacts APIs (`/v1/driverSafety/contacts`)
+
+### 1.1 List Trusted Emergency Contacts
+
+`GET /v1/driverSafety/contacts`
+
+Retrieves all emergency contacts registered by the driver. Orders primary contact to the top.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver safety contacts fetched successfully.",
+  "data": [
+    {
+      "id": "cnt_drv_01",
+      "name": "Sunita Singh",
+      "relationship": "Spouse",
+      "countryCode": "+91",
+      "phoneNo": "9876543211",
+      "email": "sunita.singh@example.com",
+      "isPrimary": true,
+      "isActive": true,
+      "createdAt": "2026-01-10T10:00:00.000Z"
+    },
+    {
+      "id": "cnt_drv_02",
+      "name": "Ramesh Singh",
+      "relationship": "Brother",
+      "countryCode": "+91",
+      "phoneNo": "9876543212",
+      "email": null,
+      "isPrimary": false,
+      "isActive": true,
+      "createdAt": "2026-02-15T14:00:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### 1.2 Add Emergency Contact
+
+`POST /v1/driverSafety/contacts`
+
+Registers a new emergency contact. Automatically designates the first contact as primary.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "name": "Karan Singh",
+  "relationship": "Friend",
+  "countryCode": "+91",
+  "phoneNo": "9876543213",
+  "email": "karan@example.com",
+  "isPrimary": false
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `name` | `string` | **Required** | None | Max: 100 chars | Contact legal full name. |
+| `relationship` | `string` | Optional | None | Max: 50 chars (e.g. `Spouse`, `Brother`) | Family or personal relationship. |
+| `countryCode` | `string` | Optional | `+91` | E.164 country code | International dialing code. |
+| `phoneNo` | `string` | **Required** | None | 10 digits | Mobile contact number. |
+| `email` | `string` | Optional | None | Valid email address | Contact notification email. |
+| `isPrimary` | `boolean` | Optional | `false` | `true` or `false` | Marks as primary recipient for panic alerts. |
+
+#### Business Logic
+- Validates contact count (`MAX_DRIVER_CONTACTS = 5`). If driver already has 5 contacts, rejects with `"Maximum contact limit reached."`.
+- Checks for duplicate phone numbers under this driver.
+- **Auto-Primary Promotion:** If this is the driver's first contact, it is automatically marked `isPrimary: true`.
+- If `isPrimary: true`, atomically demotes all other active contacts to `isPrimary: false`.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Driver safety contact added successfully.",
+  "data": {
+    "id": "cnt_drv_03",
+    "name": "Karan Singh",
+    "relationship": "Friend",
+    "countryCode": "+91",
+    "phoneNo": "9876543213",
+    "isPrimary": false,
+    "isActive": true,
+    "createdAt": "2026-03-22T12:55:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.3 Update Emergency Contact
+
+`PUT /v1/driverSafety/contacts/:contactId`
+
+Modifies emergency contact details or active status.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `contactId` | `string` | **Required** | Target emergency contact UUID. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "name": "Sunita V. Singh",
+  "phoneNo": "9876543211",
+  "relationship": "Wife"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver safety contact updated successfully.",
+  "data": {
+    "id": "cnt_drv_01",
+    "name": "Sunita V. Singh",
+    "relationship": "Wife",
+    "phoneNo": "9876543211",
+    "isPrimary": true,
+    "updatedAt": "2026-03-22T13:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.4 Delete Emergency Contact
+
+`DELETE /v1/driverSafety/contacts/:contactId`
+
+Removes an emergency contact. Automatically rebalances primary status if the deleted contact was primary.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `contactId` | `string` | **Required** | Target emergency contact UUID. |
+
+#### Business Logic
+- Verifies contact belongs to caller.
+- Deletes contact from `DriverEmergencyContact`.
+- **Automatic Fallback:** If the deleted contact was `isPrimary: true`, queries the driver's next most recently created active contact and promotes it to `isPrimary = true`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver safety contact deleted successfully.",
+  "data": null
+}
+```
+
+---
+
+### 1.5 Set Primary Emergency Contact
+
+`PATCH /v1/driverSafety/contacts/:contactId/primary`
+
+Promotes a specific contact to be the primary recipient for automated SOS alerts.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `contactId` | `string` | **Required** | Target emergency contact UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Primary safety contact updated successfully.",
+  "data": {
+    "id": "cnt_drv_02",
+    "isPrimary": true
+  }
+}
+```
+
+---
+
+## 2. Emergency SOS Panic Alarm APIs (`/v1/driverSafety/sos` & `/alerts`)
+
+### 2.1 Trigger Emergency SOS Panic Alert
+
+`POST /v1/driverSafety/sos`
+
+Dispatches a high-priority emergency panic alarm, capturing live GPS coordinates, linked booking context, and alerting emergency monitoring dashboards and primary family contacts.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "bookingId": "BK-100492",
+  "alertType": "SOS",
+  "latitude": 28.535512,
+  "longitude": 77.391028,
+  "note": "Urgent security concern during transit."
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `bookingId` | `string` | Optional | None | Booking UUID or display ID | Associated in-progress trip context. |
+| `alertType` | `string` | Optional | `SOS` | `SOS`, `CALL`, `SMS`, `SAFETY_REPORT` | Incident classification. |
+| `latitude` | `number` | Optional | None | Coordinate (-90 to +90) | Real-time GPS latitude of incident. |
+| `longitude` | `number` | Optional | None | Coordinate (-180 to +180) | Real-time GPS longitude of incident. |
+| `note` | `string` | Optional | None | Max: 500 chars | Driver distress note or description. |
+
+#### Business Logic
+- Validates payload with `emergencyAlertSchema` (Zod schema).
+- Creates high-priority incident in `DriverEmergencyAlert` table with status `ACTIVE`.
+- Gathers driver's primary emergency contact details.
+- Proactively dispatches emergency alert emails and SMS notifications (`sendSosEmergencyAlertEmail()`) containing live GPS map coordinates.
+- Pushes live alarm notifications to the merchant central dispatch safety console.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Emergency alert triggered successfully.",
+  "data": {
+    "id": "alt_sos_991820aabb",
+    "bookingId": "BK-100492",
+    "alertType": "SOS",
+    "latitude": 28.535512,
+    "longitude": 77.391028,
+    "note": "Urgent security concern during transit.",
+    "createdAt": "2026-03-22T13:05:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.2 Get Active Safety Alerts
+
+`GET /v1/driverSafety/alerts`
+
+Retrieves currently active, unresolved emergency incidents for the driver.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver safety alerts fetched successfully.",
+  "data": [
+    {
+      "id": "alt_sos_991820aabb",
+      "bookingId": "BK-100492",
+      "alertType": "SOS",
+      "latitude": 28.535512,
+      "longitude": 77.391028,
+      "createdAt": "2026-03-22T13:05:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### 2.3 Get Safety Alerts Audit History
+
+`GET /v1/driverSafety/alerts/history`
+
+Retrieves a paginated historical log of all past SOS alarms and safety incidents triggered by the driver.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Records per page (max: 100). |
+| `bookingId` | `string` | Optional | None | Filter alerts by specific booking. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver safety alert history fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "id": "alt_sos_991820aabb",
+        "bookingId": "BK-100492",
+        "alertType": "SOS",
+        "latitude": 28.535512,
+        "longitude": 77.391028,
+        "note": "Urgent security concern during transit.",
+        "createdAt": "2026-03-22T13:05:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 1,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2.4 Get Emergency Alert Details by ID
+
+`GET /v1/driverSafety/alerts/:alertId`
+
+Retrieves individual emergency incident coordinates, timestamps, and dispatch notes.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `alertId` | `string` | **Required** | Emergency alert UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver safety alert fetched successfully.",
+  "data": {
+    "id": "alt_sos_991820aabb",
+    "bookingId": "BK-100492",
+    "alertType": "SOS",
+    "callStatus": null,
+    "latitude": 28.535512,
+    "longitude": 77.391028,
+    "note": "Urgent security concern during transit.",
+    "createdAt": "2026-03-22T13:05:00.000Z"
+  }
+}
+```

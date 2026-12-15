@@ -1,0 +1,104 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/Manage Merchants" />
+
+# Manage Merchants
+
+## Purpose
+
+The **Manage Merchants** module empowers the SaaS Super Admin to govern the entire lifecycle of merchant tenants (business operators / fleet owners). From initial onboarding and credentials dispatch to plan assignments, feature overrides, tenant suspension (blocking), and wallet financial credits.
+
+## Scope
+
+- **Tenant Provisioning:** Register new merchant companies along with default owner accounts and automated credentials delivery.
+- **Tenant Administration:** Update company information, business address, and contact details.
+- **Access State Governance:** Block / unblock merchant tenants instantly restricting API and mobile app traffic.
+- **Feature Flag Customization:** Granularly enable or disable specific features per tenant (`MERCHANT_FEATURE_KEYS`).
+- **Merchant Wallet Management:** Monitor tenant balance, credit operational funds, and inspect transaction ledgers.
+- **Soft Deletion:** Safely archive obsolete or terminated merchants without losing audit trails.
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/admin/manageMerchants/manageMerchants.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/manageMerchants/manageMerchants.routes.js)
+- **Controller:** [`src/api/v1/controller/admin/manageMerchants/manageMerchants.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/manageMerchants/manageMerchants.controller.js)
+- **Helper:** [`src/api/v1/helper/admin/manageMerchants/manageMerchants.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/manageMerchants/manageMerchants.helper.js)
+- **Constants:** [`src/api/v1/constants/merchant.constant.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/constants/merchant.constant.js)
+
+## API Endpoints
+
+### 1. List All Merchants
+- **Method:** `GET`
+- **Path:** `/v1/manageMerchants/get-all`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+- **Query Parameters:** `page`, `limit`, `status` (`ACTIVE`, `INACTIVE`, `BLOCKED`), `planId`, `search`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Merchants fetched successfully",
+  "data": {
+    "merchants": [
+      {
+        "id": "cm2merch001",
+        "name": "QuickCity Cabs",
+        "code": "QC_CABS",
+        "email": "operations@quickcity.com",
+        "phone": "+919876543210",
+        "status": "ACTIVE",
+        "currentPlan": {
+          "id": "cm2plan001",
+          "name": "Enterprise Suite",
+          "slug": "enterprise-suite"
+        },
+        "wallet": {
+          "balance": 2500.00
+        },
+        "createdAt": "2026-08-15T06:30:00.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 1,
+      "page": 1,
+      "limit": 10,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+### 2. Onboard New Merchant Tenant
+- **Method:** `POST`
+- **Path:** `/v1/manageMerchants/create`
+- **Request Body:**
+```json
+{
+  "name": "Apex Fleet Services",
+  "code": "APEX_FLEET",
+  "email": "contact@apexfleet.com",
+  "phone": "9812345678",
+  "address": "Tech Zone 4, Silicon Boulevard",
+  "ownerFullName": "Alex Morgan",
+  "ownerEmail": "alex@apexfleet.com",
+  "ownerPhone": "9812345678",
+  "planId": "cm2plan001"
+}
+```
+
+### 3. Tenant Actions & Wallet Controls
+- `GET /v1/manageMerchants/details?id=:merchantId` — Retrieve complete merchant profile, configuration, and owner details.
+- `PUT /v1/manageMerchants/update` — Update merchant company information.
+- `PATCH /v1/manageMerchants/block` — Suspend merchant tenant access with justification reason.
+- `PATCH /v1/manageMerchants/unblock` — Reinstate suspended merchant.
+- `PATCH /v1/manageMerchants/features` — Override modular feature flags (e.g. enable/disable outstation or parcel per tenant).
+- `DELETE /v1/manageMerchants/delete` — Soft delete merchant.
+- `GET /v1/manageMerchants/wallet/overview/:merchantId` — Inspect tenant wallet balance and credit totals.
+- `POST /v1/manageMerchants/wallet/add-funds/:merchantId` — Add operational credit balance to merchant wallet.
+- `GET /v1/manageMerchants/wallet/transactions/:merchantId` — Audit ledger of all wallet credits and debits.
+
+## UI Panel Representation
+
+- **Merchant Directory Table:** Company Name, Tenant Code, Contact Email/Phone, Active Subscription Plan, Status Badge, and Context Menu.
+- **Onboarding Modal:** Multi-step wizard collecting Business Details, Primary Owner Info, and Initial Plan Assignment.
+- **Feature Management Drawer:** Granular switches to enable/disable specific modules for the merchant.
+- **Wallet & Credits Modal:** View current balance, credit funds with administrative memo, and browse recent transactions.

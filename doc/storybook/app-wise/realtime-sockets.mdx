@@ -1,0 +1,1176 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/App Wise/Realtime Sockets" />
+
+# Realtime WebSockets & Event Gateway Architecture
+
+The **RideSwift Realtime WebSocket Gateway** is built on **Socket.IO** and provides bidirectional, low-latency, event-driven communication across Passenger Mobile Apps, Driver Mobile Apps, the Merchant Dispatch Console, and Background Redispatch Workers.
+
+All socket connections share the primary HTTP/HTTPS server port, authenticating via JWT Bearer tokens and isolating communications using tenant-scoped and session-scoped room topologies.
+
+---
+
+## Quick Reference: Realtime Events Flow (In Order)
+
+Below is the chronological sequence of events used during a standard ride lifecycle in RideSwift:
+
+```text
+driver:updateLocation (Client to Server)
+booking.subscribe (Client to Server)
+booking.unsubscribe (Client to Server)
+driver.location.updated (Server to Client)
+driver.request.new / driver.request.removed (Server to Client)
+driver.booking.updated / booking.trip_started (Server to Client)
+booking.active.snapshot / driver.active.snapshot (Server to Client)
+```
+
+---
+
+## 1. Gateway Architecture & Security Handshake
+
+```
++---------------------+       +----------------------+       +-------------------------+
+| Passenger Mobile App |       |  Driver Mobile App   |       | Merchant Admin Console  |
++----------+----------+       +----------+-----------+       +------------+------------+
+           |                             |                                |
+           | (JWT Auth Handshake)        | (JWT Auth Handshake)           | (JWT Auth Handshake)
+           v                             v                                v
++--------------------------------------------------------------------------------------+
+|                     RideSwift Socket.IO Realtime Gateway                             |
+|               (src/api/v1/socket/socket.server.js | HTTP Port 8000)                  |
++--------------------------------------------------------------------------------------+
+           |                             |                                |
+           +------------+----------------+----------------+---------------+
+                        |                                 |
+                        v                                 v
+         +-----------------------------+   +-------------------------------+
+         | Tenant-Scoped Private Rooms |   |   Booking Subscribed Rooms    |
+         | `merchant:<mId>:driver:<id>`|   | `merchant:<mId>:booking:<bId>`|
+         | `merchant:<mId>:psngr:<id>` |   | (Live Tracking & Trip Status) |
+         | `session:<sessionId>`       |   +-------------------------------+
+         +-----------------------------+
+```
+
+### 1.1 Connection & Handshake Authentication
+
+Client applications must supply their active Application JWT Bearer token during connection initialization via `auth.token` or headers.
+
+#### Handshake Parameters
+
+| Transport Parameter | Location | Required | Description |
+|---|---|---|---|
+| `token` | `socket.handshake.auth.token` | **Required** | The active JWT token obtained from `/v1/auth/*` or `/v1/driver/register`. |
+| `Authorization` | `socket.handshake.headers.authorization` | **Fallback** | `Bearer <APP_JWT_TOKEN>` header if auth payload is unavailable. |
+
+#### Connection Handshake Logic
+1. **Token Extraction:** Evaluates `socket.handshake.auth.token` first; falls back to `socket.handshake.headers.authorization`.
+2. **Cryptographic Verification:** Validates token signature via `verifyAppToken(token)` and checks token blacklist (`isAppTokenRevoked(token)`).
+3. **Database Identity Resolution:** Queries the Prisma database for `user.uid`, `user.userRole`, `user.activeSessionId`, and `user.merchantId`.
+4. **Single-Session Concurrency Enforcement:** Validates `validateSingleSession(decodedPayload, user)`. If the user has signed in on a newer device, the socket handshake is rejected immediately with `Authentication token missing` or session mismatch.
+5. **Context Binding:** Attaches `userId`, `userRole`, `merchantId`, and `sessionId` directly to `socket.data`.
+6. **Automatic Room Joins:** Joins the socket to its private user room and session room:
+   - Driver: `merchant:<merchantId>:driver:<driverId>`
+   - Passenger: `merchant:<merchantId>:passenger:<passengerId>`
+   - Session: `session:<sessionId>`
+7. **Snapshot Delivery:** Automatically emits `socket.ready` and the active booking snapshot (`booking.active.snapshot` for riders, `driver.active.snapshot` for drivers).
+
+#### Client Connection Example (React Native / Web Client)
+
+```javascript
+import { io } from "socket.io-client";
+
+const socket = io("https://api.yourdomain.com", {
+  transports: ["websocket", "polling"],
+  reconnection: true,
+  reconnectionAttempts: 10,
+  reconnectionDelay: 1000,
+  reconnectionDelayMax: 5000,
+  auth: {
+    token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  },
+});
+
+socket.on("connect", () => {
+  console.log("Socket connected successfully with ID:", socket.id);
+});
+
+socket.on("connect_error", (error) => {
+  console.error("Socket connection rejected:", error.message);
+});
+```
+
+---
+
+## 2. Multi-Tenant Room Topologies
+
+Every socket is assigned to isolated rooms ensuring zero cross-tenant data leakage and strict recipient targeting:
+
+| Room Pattern | Audience Scope | Description |
+|---|---|---|
+| `merchant:<mId>:driver:<driverId>` | Private Driver | Receives new ride dispatch alerts (`driver.request.new`), offer cancellations, and private booking updates. |
+| `merchant:<mId>:passenger:<psngrId>` | Private Passenger | Receives searching progress, driver assigned notifications, and direct cancellation alerts. |
+| `merchant:<mId>:booking:<bookingId>` | Subscribed Trip Room | Shared room joined by both Rider and Assigned Driver for live GPS coordinate streaming and trip milestones. |
+| `session:<sessionId>` | Device Session | Listens for concurrent device invalidation signals (`auth.session.replaced`). |
+
+---
+
+## 3. Client-Emitted Inbound Events (Client → Server)
+
+### 3.1 Subscribe to Booking Room (`booking.subscribe`)
+
+Clients (Passenger or Assigned Driver) subscribe to the trip room to receive live GPS telemetry and milestone broadcasts.
+
+#### Payload Specification
+
+```json
+{
+  "bookingId": "BK-100492"
+}
+```
+
+#### Field Matrix
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bookingId` | `string` | **Required** | The booking identifier to subscribe to. |
+
+#### Security Verification
+- Database validates caller identity: Caller `userId` MUST match either `booking.passengerId` OR `booking.driverId`.
+- Validates tenant boundary: `booking.merchantId` must match `socket.data.merchantId`.
+- Unauthorised subscription attempts are rejected via ACK callback.
+
+#### Callback Acknowledgement Preview
+
+```json
+{
+  "ok": true,
+  "bookingId": "BK-100492"
+}
+```
+
+*Error Acknowledgement:*
+```json
+{
+  "ok": false,
+  "message": "Not allowed to subscribe this booking."
+}
+```
+
+---
+
+### 3.2 Unsubscribe from Booking Room (`booking.unsubscribe`)
+
+Emitted when the user navigates away from the live trip tracking screen or when the ride reaches a terminal status (`COMPLETED`, `CANCELLED`).
+
+#### Payload Specification
+
+```json
+{
+  "bookingId": "BK-100492"
+}
+```
+
+#### Callback Acknowledgement Preview
+
+```json
+{
+  "ok": true,
+  "bookingId": "BK-100492"
+}
+```
+
+---
+
+### 3.3 Driver Live GPS Telemetry Broadcast (`driver:updateLocation`)
+
+Emitted periodically (e.g. every 3-5 seconds) by the active Driver mobile app during idle status or during trip execution.
+
+#### Payload Specification
+
+```json
+{
+  "bookingId": "BK-100492",
+  "lat": 28.556200,
+  "lng": 77.100000,
+  "heading": 182.5
+}
+```
+
+#### Field Matrix
+
+| Field | Type | Required | Aliases Supported | Description |
+|---|---|---|---|---|
+| `bookingId` | `string` | Optional | N/A | Booking ID if currently fulfilling an assigned ride. |
+| `lat` | `number` | **Required** | `lat`, `latitude` | Current latitude (-90 to 90). |
+| `lng` | `number` | **Required** | `lng`, `longitude`, `long` | Current longitude (-180 to 180). |
+| `heading` | `number` | Optional | `heading` | Heading in degrees (0 to 360). |
+
+#### Business Logic & Side Effects
+1. Validates that `socket.data.userRole === 'DRIVER'`.
+2. Updates `DriverProfile` record in DB: sets `locationLat`, `locationLong`, and updates `updatedAt`.
+3. Emits confirmation event `driver.location.updated` (`audience: 'DRIVER'`) back to the driver room.
+4. If `bookingId` is provided, verifies booking is active (`ACCEPTED`, `SCHEDULED_CONFIRMED`, `ARRIVED`, or `IN_PROGRESS`). If active, broadcasts `driver.location.updated` (`audience: 'BOOKING'`) to `merchant:<merchantId>:booking:<bookingId>` so the rider receives the car icon movement on their map.
+
+#### Callback Acknowledgement Preview
+
+```json
+{
+  "ok": true,
+  "driverId": "drv_881920aabb",
+  "bookingId": "BK-100492",
+  "latitude": 28.5562,
+  "longitude": 77.1,
+  "heading": 182.5,
+  "emittedAt": "2026-03-23T04:30:15.000Z"
+}
+```
+
+---
+
+## 4. Connection & Session Gateway Events (Server → Client)
+
+### 4.1 Connection Ready (`socket.ready`)
+
+Emitted by the server immediately upon successful socket connection and session verification.
+
+#### Event Payload Preview
+
+```json
+{
+  "userId": "usr_991820aabb",
+  "userRole": "PASSENGER",
+  "merchantId": "mer_771820aabb",
+  "sessionId": "ses_441820aabb"
+}
+```
+
+---
+
+### 4.2 Concurrent Session Replaced (`auth.session.replaced`)
+
+Emitted to `session:<sessionId>` when the account is authenticated on a new device or browser, terminating stale sessions.
+
+#### Event Payload Preview
+
+```json
+{
+  "message": "Logged out because your account was logged in on another device.",
+  "emittedAt": "2026-03-23T04:31:00.000Z"
+}
+```
+
+---
+
+### 4.3 Snapshot Query Error (`socket.snapshot_error`)
+
+Emitted to client if an internal database error occurs while loading the active booking state upon connection.
+
+#### Event Payload Preview
+
+```json
+{
+  "message": "Failed to load active booking snapshot.",
+  "emittedAt": "2026-03-23T04:31:00.000Z"
+}
+```
+
+---
+
+## 5. Driver Dispatch & Radar Events (Server → Driver App)
+
+### 5.1 Driver Active Trip Snapshot (`driver.active.snapshot`)
+
+Delivered automatically upon connection to restore active trip UI if driver app was backgrounded or connection dropped.
+
+#### Event Payload Preview (`hasActiveBooking: true`)
+
+```json
+{
+  "audience": "DRIVER",
+  "hasActiveBooking": true,
+  "booking": {
+    "bookingId": "BK-100492",
+    "displayId": "BK-100492",
+    "passengerId": "usr_991820aabb",
+    "driverId": "drv_881920aabb",
+    "vehicleId": "veh_331820aabb",
+    "vehicleCategoryId": "vcat_sedan",
+    "status": "ARRIVED",
+    "statusLabel": "ARRIVED",
+    "bookingType": "NORMAL",
+    "serviceBadge": "normal",
+    "isRoundTrip": false,
+    "currentStage": "ARRIVED",
+    "currentStageLabel": "ARRIVED",
+    "isPaused": false,
+    "isScheduled": false,
+    "paymentMethod": "CASH",
+    "paymentStatus": "PENDING",
+    "pickupLat": 28.5562,
+    "pickupLong": 77.1,
+    "dropLat": 28.495,
+    "dropLong": 77.0895,
+    "pickupAddress": "Terminal 3, IGI Airport, New Delhi",
+    "dropAddress": "Cyber City, DLF Phase 2, Gurugram",
+    "estimatedDistance": 14.5,
+    "finalFare": 320,
+    "allowedActions": [
+      "VERIFY_OTP",
+      "CANCEL",
+      "NO_SHOW"
+    ],
+    "allowedActionLabels": [
+      "verify otp",
+      "cancel",
+      "no show"
+    ],
+    "passenger": {
+      "passengerId": "usr_991820aabb",
+      "firstName": "John",
+      "lastName": "Doe",
+      "name": "John Doe",
+      "phoneNo": "+919876543210",
+      "contactPhone": "+919876543210",
+      "profilePic": "https://cdn.rideswift.com/avatars/john.jpg"
+    },
+    "vehicleCategory": {
+      "id": "vcat_sedan",
+      "name": "Sedan Prime",
+      "image": "https://cdn.rideswift.com/categories/sedan.png",
+      "baseFare": 50
+    },
+    "vehicle": {
+      "vehicleId": "veh_331820aabb",
+      "vehicleNumber": "DL 01 AB 1234",
+      "brandName": "Toyota",
+      "modelName": "Etios",
+      "color": "White"
+    }
+  },
+  "emittedAt": "2026-03-23T04:32:00.000Z"
+}
+```
+
+---
+
+### 5.2 Incoming Trip Radar Offer (`driver.request.new`)
+
+Emitted to targeted drivers matching trip criteria. Supports 5 distinct service variants.
+
+#### Variant 1: `NORMAL` (Standard City Ride)
+
+```json
+{
+  "requestId": "brq_111001",
+  "driverId": "drv_881920aabb",
+  "status": "SENT",
+  "createdAt": "2026-03-23T04:33:00.000Z",
+  "expiresAt": "2026-03-23T04:33:20.000Z",
+  "isExpired": false,
+  "bookingId": "BK-100492",
+  "displayId": "BK-100492",
+  "bookingType": "NORMAL",
+  "rideModeLabel": "Daily Ride",
+  "timingType": "NOW",
+  "isScheduled": false,
+  "scheduledAt": null,
+  "scheduledDisplay": null,
+  "pickup": {
+    "address": "Connaught Place, Central Delhi",
+    "lat": 28.6304,
+    "lng": 77.2177
+  },
+  "drop": {
+    "address": "Saket District Centre, South Delhi",
+    "lat": 28.5284,
+    "lng": 77.2185
+  },
+  "estimate": {
+    "fare": 240,
+    "distanceKm": 12.8,
+    "durationMin": 28
+  },
+  "paymentMethod": "ONLINE",
+  "paymentStatus": "PENDING",
+  "passenger": {
+    "id": "usr_991820aabb",
+    "name": "Aarav Sharma",
+    "profileImage": "https://cdn.rideswift.com/avatars/aarav.png",
+    "rating": 4.85,
+    "completedTrips": 42
+  },
+  "vehicleCategory": {
+    "id": "vcat_sedan",
+    "name": "Sedan Prime",
+    "icon": "https://cdn.rideswift.com/icons/sedan.png",
+    "superType": "CAR"
+  },
+  "serviceSpecificDetails": {
+    "bookedFor": "SELF",
+    "bookedForName": null,
+    "bookedForPhone": null
+  },
+  "serviceBadge": "Daily Ride",
+  "routeText": "Connaught Place, Central Delhi -> Saket District Centre, South Delhi",
+  "fareText": "$240.00",
+  "shortServiceMeta": null,
+  "tags": [
+    "Daily Ride",
+    "NOW"
+  ]
+}
+```
+
+---
+
+#### Variant 2: `AIRPORT` (Airport Pickup / Drop Transfer)
+
+```json
+{
+  "requestId": "brq_111002",
+  "driverId": "drv_881920aabb",
+  "status": "SENT",
+  "createdAt": "2026-03-23T04:34:00.000Z",
+  "expiresAt": "2026-03-23T04:34:20.000Z",
+  "isExpired": false,
+  "bookingId": "BK-100493",
+  "displayId": "BK-100493",
+  "bookingType": "AIRPORT",
+  "rideModeLabel": "Airport Transfer",
+  "timingType": "NOW",
+  "isScheduled": false,
+  "scheduledAt": null,
+  "scheduledDisplay": null,
+  "pickup": {
+    "address": "Indira Gandhi International Airport, Terminal 3, Gate 5",
+    "lat": 28.5562,
+    "lng": 77.1
+  },
+  "drop": {
+    "address": "Sector 44, Noida, Uttar Pradesh",
+    "lat": 28.5502,
+    "lng": 77.3375
+  },
+  "estimate": {
+    "fare": 580,
+    "distanceKm": 34.2,
+    "durationMin": 52
+  },
+  "paymentMethod": "CASH",
+  "paymentStatus": "PENDING",
+  "passenger": {
+    "id": "usr_991820bbcc",
+    "name": "Elena Rostova",
+    "profileImage": "https://cdn.rideswift.com/avatars/elena.png",
+    "rating": 4.95,
+    "completedTrips": 18
+  },
+  "vehicleCategory": {
+    "id": "vcat_suv",
+    "name": "SUV XL",
+    "icon": "https://cdn.rideswift.com/icons/suv.png",
+    "superType": "CAR"
+  },
+  "serviceSpecificDetails": {
+    "tripType": "AIRPORT_PICKUP",
+    "airportName": "Indira Gandhi International Airport",
+    "terminal": "Terminal 3",
+    "flightNumber": "AI-102",
+    "scheduledDate": null
+  },
+  "serviceBadge": "Airport Transfer",
+  "routeText": "Indira Gandhi International Airport, Terminal 3, Gate 5 -> Sector 44, Noida, Uttar Pradesh",
+  "fareText": "$580.00",
+  "shortServiceMeta": "Terminal 3",
+  "tags": [
+    "Airport Transfer",
+    "NOW"
+  ]
+}
+```
+
+---
+
+#### Variant 3: `PARCEL` (Courier & Package Delivery)
+
+```json
+{
+  "requestId": "brq_111003",
+  "driverId": "drv_881920aabb",
+  "status": "SENT",
+  "createdAt": "2026-03-23T04:35:00.000Z",
+  "expiresAt": "2026-03-23T04:35:20.000Z",
+  "isExpired": false,
+  "bookingId": "BK-100494",
+  "displayId": "BK-100494",
+  "bookingType": "PARCEL",
+  "rideModeLabel": "Parcel Delivery",
+  "timingType": "NOW",
+  "isScheduled": false,
+  "scheduledAt": null,
+  "scheduledDisplay": null,
+  "pickup": {
+    "address": "B-42, Okhla Industrial Area Phase 2, New Delhi",
+    "lat": 28.528,
+    "lng": 77.275
+  },
+  "drop": {
+    "address": "Tower C, Cyber Greens, DLF Phase 3, Gurugram",
+    "lat": 28.498,
+    "lng": 77.092
+  },
+  "estimate": {
+    "fare": 190,
+    "distanceKm": 18.5,
+    "durationMin": 38
+  },
+  "paymentMethod": "ONLINE",
+  "paymentStatus": "PAID",
+  "passenger": {
+    "id": "usr_991820ccdd",
+    "name": "Rajesh Gupta",
+    "profileImage": null,
+    "rating": 4.7,
+    "completedTrips": 12
+  },
+  "vehicleCategory": {
+    "id": "vcat_bike",
+    "name": "Motorbike Express",
+    "icon": "https://cdn.rideswift.com/icons/bike.png",
+    "superType": "BIKE"
+  },
+  "serviceSpecificDetails": {
+    "senderName": "Rajesh Gupta",
+    "senderPhone": "+919811223344",
+    "receiverName": "Karan Mehra",
+    "receiverPhone": "+919877889900",
+    "parcelCategory": "DOCUMENTS",
+    "parcelWeightText": "Up to 5 kg",
+    "parcelInstruction": "Please collect legal deeds envelope from reception desk.",
+    "parcelValue": 500,
+    "isFragile": true,
+    "payAt": "PICKUP"
+  },
+  "serviceBadge": "Parcel Delivery",
+  "routeText": "B-42, Okhla Industrial Area Phase 2, New Delhi -> Tower C, Cyber Greens, DLF Phase 3, Gurugram",
+  "fareText": "$190.00",
+  "shortServiceMeta": "Up to 5 kg",
+  "tags": [
+    "Parcel Delivery",
+    "NOW"
+  ]
+}
+```
+
+---
+
+#### Variant 4: `RENTAL` (Hourly Car & Driver Hire)
+
+```json
+{
+  "requestId": "brq_111004",
+  "driverId": "drv_881920aabb",
+  "status": "SENT",
+  "createdAt": "2026-03-23T04:36:00.000Z",
+  "expiresAt": "2026-03-23T04:36:20.000Z",
+  "isExpired": false,
+  "bookingId": "BK-100495",
+  "displayId": "BK-100495",
+  "bookingType": "RENTAL",
+  "rideModeLabel": "Rental Package",
+  "timingType": "NOW",
+  "isScheduled": false,
+  "scheduledAt": null,
+  "scheduledDisplay": null,
+  "pickup": {
+    "address": "Leela Palace Hotel, Chanakyapuri, New Delhi",
+    "lat": 28.582,
+    "lng": 77.189
+  },
+  "drop": {
+    "address": "Multi-stop itinerary across Delhi NCR",
+    "lat": 28.582,
+    "lng": 77.189
+  },
+  "estimate": {
+    "fare": 1800,
+    "distanceKm": 80,
+    "durationMin": 480
+  },
+  "paymentMethod": "ONLINE",
+  "paymentStatus": "PAID",
+  "passenger": {
+    "id": "usr_991820ddee",
+    "name": "Sarah Jenkins",
+    "profileImage": "https://cdn.rideswift.com/avatars/sarah.png",
+    "rating": 5,
+    "completedTrips": 65
+  },
+  "vehicleCategory": {
+    "id": "vcat_sedan_premium",
+    "name": "Executive Sedan",
+    "icon": "https://cdn.rideswift.com/icons/exec.png",
+    "superType": "CAR"
+  },
+  "serviceSpecificDetails": {
+    "packageHours": 8,
+    "packageKms": 80,
+    "packageDescription": "8 Hours / 80 Kilometers Full Day City Hire",
+    "scheduledDate": null
+  },
+  "serviceBadge": "Rental Package",
+  "routeText": "Leela Palace Hotel, Chanakyapuri, New Delhi -> Multi-stop itinerary across Delhi NCR",
+  "fareText": "$1800.00",
+  "shortServiceMeta": "8 hr / 80 km",
+  "tags": [
+    "Rental Package",
+    "NOW"
+  ]
+}
+```
+
+---
+
+#### Variant 5: `OUTSTATION` (Intercity One-Way & Round-Trip)
+
+```json
+{
+  "requestId": "brq_111005",
+  "driverId": "drv_881920aabb",
+  "status": "SENT",
+  "createdAt": "2026-03-23T04:37:00.000Z",
+  "expiresAt": "2026-03-23T04:37:20.000Z",
+  "isExpired": false,
+  "bookingId": "BK-100496",
+  "displayId": "BK-100496",
+  "bookingType": "OUTSTATION",
+  "rideModeLabel": "Outstation Round-Trip",
+  "timingType": "SCHEDULED",
+  "isScheduled": true,
+  "scheduledAt": "2026-03-24T06:00:00.000Z",
+  "scheduledDisplay": "Tomorrow at 06:00 AM",
+  "pickup": {
+    "address": "Sector 15, Chandigarh",
+    "lat": 30.758,
+    "lng": 76.784
+  },
+  "drop": {
+    "address": "Mall Road, Shimla, Himachal Pradesh",
+    "lat": 31.104,
+    "lng": 77.173
+  },
+  "estimate": {
+    "fare": 4200,
+    "distanceKm": 115,
+    "durationMin": 240
+  },
+  "paymentMethod": "ONLINE",
+  "paymentStatus": "PAID",
+  "passenger": {
+    "id": "usr_991820eeff",
+    "name": "Manish Verma",
+    "profileImage": null,
+    "rating": 4.9,
+    "completedTrips": 29
+  },
+  "vehicleCategory": {
+    "id": "vcat_suv",
+    "name": "SUV XL",
+    "icon": "https://cdn.rideswift.com/icons/suv.png",
+    "superType": "CAR"
+  },
+  "serviceSpecificDetails": {
+    "tripMode": "ROUND_TRIP",
+    "departureDate": "2026-03-24T06:00:00.000Z",
+    "returnDate": "2026-03-25T18:00:00.000Z",
+    "daysCount": 2,
+    "driverAllowance": 500,
+    "nightCharge": 250
+  },
+  "serviceBadge": "Outstation Round-Trip",
+  "routeText": "Sector 15, Chandigarh -> Mall Road, Shimla, Himachal Pradesh",
+  "fareText": "$4200.00",
+  "shortServiceMeta": "ROUND_TRIP",
+  "tags": [
+    "Outstation Round-Trip",
+    "SCHEDULED"
+  ]
+}
+```
+
+---
+
+### 5.3 Radar Offer Acceptance Acknowledged (`driver.request.updated`)
+
+Emitted exclusively to the driver who successfully tapped "Accept" on an incoming request.
+
+#### Event Payload Preview
+
+```json
+{
+  "id": "brq_111001",
+  "bookingId": "BK-100492",
+  "status": "ACCEPTED",
+  "createdAt": "2026-03-23T04:33:00.000Z",
+  "expiresAt": "2026-03-23T04:33:20.000Z",
+  "booking": {
+    "bookingId": "BK-100492",
+    "displayId": "BK-100492",
+    "status": "ACCEPTED",
+    "pickupAddress": "Connaught Place, Central Delhi",
+    "dropAddress": "Saket District Centre, South Delhi",
+    "finalFare": 240
+  }
+}
+```
+
+---
+
+### 5.4 Radar Offer Revoked / Dismissed (`driver.request.removed`)
+
+Emitted to driver rooms when an incoming offer must be dismissed from the screen.
+
+#### Removal Reason Codes
+
+| Reason Code | Trigger Scenario |
+|---|---|
+| `ACCEPTED_BY_OTHER_DRIVER` | Another driver accepted the offer first. |
+| `EXPIRED` | The 20-second countdown timer elapsed without acceptance. |
+| `SCHEDULED_EXPIRED` | The pre-departure buffer window elapsed for a scheduled ride. |
+| `DECLINED` | The driver tapped "Decline" (`POST /v1/bookingRequest/:id/reject`). |
+| `CANCELLED` | Passenger cancelled the ride before any driver accepted. |
+
+#### Event Payload Preview
+
+```json
+{
+  "bookingId": "BK-100492",
+  "requestId": "brq_111001",
+  "reason": "ACCEPTED_BY_OTHER_DRIVER"
+}
+```
+
+---
+
+### 5.5 Driver Trip Lifecycle State Transition (`driver.booking.updated`)
+
+Emitted to the assigned driver on every milestone transition during ride execution.
+
+#### Transition Variants
+
+| Action Trigger | Status Value | Additional Payload Keys |
+|---|---|---|
+| Arrived at Pickup | `ARRIVED` | N/A |
+| Trip Started (OTP Verified) | `IN_PROGRESS` | N/A |
+| Return Leg Started (Outstation) | `RETURN_IN_PROGRESS` | N/A |
+| Trip Completed | `COMPLETED` | N/A |
+| Cash Payment Collected | `COMPLETED` | `"paymentStatus": "PAID", "cashCollected": true` |
+| Driver Cancelled | `SEARCHING` / `CANCELED` | `"driverCancelled": true` |
+| Passenger No-Show Marked | `CANCELED` | `"noShow": true` |
+
+#### Event Payload Preview (Arrived at Pickup)
+
+```json
+{
+  "audience": "DRIVER",
+  "driverId": "drv_881920aabb",
+  "eventName": "driver.booking.updated",
+  "bookingId": "BK-100492",
+  "status": "ARRIVED"
+}
+```
+
+#### Event Payload Preview (Cash Payment Collected)
+
+```json
+{
+  "audience": "DRIVER",
+  "driverId": "drv_881920aabb",
+  "eventName": "driver.booking.updated",
+  "bookingId": "BK-100492",
+  "status": "COMPLETED",
+  "paymentStatus": "PAID",
+  "cashCollected": true
+}
+```
+
+---
+
+### 5.6 Driver Own-Location Echo (`driver.location.updated`)
+
+Emitted to the driver room confirming that their GPS coordinates were successfully saved and broadcast.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "DRIVER",
+  "driverId": "drv_881920aabb",
+  "bookingId": "BK-100492",
+  "latitude": 28.5562,
+  "longitude": 77.1,
+  "heading": 182.5,
+  "emittedAt": "2026-03-23T04:38:12.000Z"
+}
+```
+
+---
+
+## 6. Passenger Realtime Lifecycle Events (Server → Passenger App)
+
+### 6.1 Passenger Active Booking Snapshot (`booking.active.snapshot`)
+
+Delivered automatically upon connection to restore live booking screen state after app launch or reconnect.
+
+#### Event Payload Preview (`hasActiveBooking: true`)
+
+```json
+{
+  "audience": "PASSENGER",
+  "hasActiveBooking": true,
+  "booking": {
+    "bookingId": "BK-100492",
+    "displayId": "BK-100492",
+    "status": "ACCEPTED",
+    "bookingType": "NORMAL",
+    "rideOtp": "4921",
+    "pickupAddress": "Connaught Place, Central Delhi",
+    "pickupLat": 28.6304,
+    "pickupLng": 77.2177,
+    "dropAddress": "Saket District Centre, South Delhi",
+    "dropLat": 28.5284,
+    "dropLng": 77.2185,
+    "paymentMethod": "ONLINE",
+    "paymentStatus": "PAID",
+    "subtotal": 240,
+    "finalFare": 240,
+    "discount": 0,
+    "driver": {
+      "driverId": "drv_881920aabb",
+      "fullName": "Vikram Singh",
+      "phoneNo": "+919876543210",
+      "profilePic": "https://cdn.rideswift.com/avatars/vikram.jpg",
+      "rating": 4.92,
+      "totalRides": 320,
+      "vehicle": {
+        "vehicleNumber": "DL 01 AB 1234",
+        "brandName": "Toyota",
+        "modelName": "Etios",
+        "color": "White"
+      }
+    },
+    "vehicleCategory": {
+      "id": "vcat_sedan",
+      "name": "Sedan Prime",
+      "icon": "https://cdn.rideswift.com/icons/sedan.png",
+      "capacity": 4,
+      "superType": "CAR"
+    }
+  },
+  "emittedAt": "2026-03-23T04:39:00.000Z"
+}
+```
+
+---
+
+### 6.2 Searching for Nearby Drivers (`booking.searching`)
+
+Emitted to rider when dispatch worker begins broadcasting requests to nearby drivers.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.searching",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "matchedDrivers": 8,
+  "status": "SEARCHING"
+}
+```
+
+---
+
+### 6.3 Driver Assigned (`booking.driver_assigned`)
+
+Emitted to rider immediately when a driver accepts the trip request.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.driver_assigned",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "driverId": "drv_881920aabb",
+  "requestId": "brq_111001",
+  "status": "ACCEPTED"
+}
+```
+
+---
+
+### 6.4 Driver Arrived at Pickup (`booking.driver_arrived`)
+
+Emitted when the assigned driver reaches the pickup point and taps "Arrived".
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.driver_arrived",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "ARRIVED"
+}
+```
+
+---
+
+### 6.5 Trip Started (`booking.trip_started`)
+
+Emitted when driver enters the passenger's 4-digit ride OTP and starts trip navigation.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.trip_started",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "IN_PROGRESS"
+}
+```
+
+---
+
+### 6.6 Return Trip Started (`booking.return_trip_started`)
+
+Emitted for Outstation round trips when the driver begins the return leg towards origin.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820eeff",
+  "eventName": "booking.return_trip_started",
+  "bookingId": "BK-100496",
+  "bookingType": "OUTSTATION",
+  "status": "RETURN_IN_PROGRESS"
+}
+```
+
+---
+
+### 6.7 Trip Completed (`booking.trip_completed`)
+
+Emitted when driver ends the trip at the destination. Triggers the rating, review, and fare breakdown dialog on the passenger app.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.trip_completed",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "COMPLETED"
+}
+```
+
+---
+
+### 6.8 Cash Payment Collected (`booking.cash_collected`)
+
+Emitted when driver collects cash payment from the passenger.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.cash_collected",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "COMPLETED",
+  "paymentStatus": "PAID",
+  "paymentMethod": "CASH"
+}
+```
+
+---
+
+### 6.9 Driver Cancelled Ride (`booking.driver_cancelled`)
+
+Emitted when driver cancels an accepted ride before trip start. The platform automatically re-enters `SEARCHING` mode to match another driver.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.driver_cancelled",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "SEARCHING",
+  "cancellation": {
+    "canceledBy": "DRIVER",
+    "cancellationReason": "VEHICLE_BREAKDOWN",
+    "cancelledAt": "2026-03-23T04:42:00.000Z"
+  },
+  "previousDriverId": "drv_881920aabb",
+  "reason": "Vehicle puncture near pickup point",
+  "note": null
+}
+```
+
+---
+
+### 6.10 Driver Marked Passenger No-Show (`booking.driver_no_show`)
+
+Emitted when the driver marks that the rider did not show up at pickup point after the waiting grace period.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.driver_no_show",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "CANCELED",
+  "cancellation": {
+    "canceledBy": "DRIVER",
+    "cancellationReason": "passenger_no_show",
+    "cancelledAt": "2026-03-23T04:43:00.000Z"
+  },
+  "reason": "passenger_no_show"
+}
+```
+
+---
+
+### 6.11 No Driver Found (`booking.no_driver_found`)
+
+Emitted when dispatch engine searches available drivers without finding an acceptance.
+
+#### Event Payload Preview (Intermediate Non-Terminal Search Attempt)
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.no_driver_found",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "SEARCHING",
+  "terminal": false,
+  "matchedDrivers": 0,
+  "exhaustedDrivers": 8
+}
+```
+
+#### Event Payload Preview (Terminal Failure - Worker Closed)
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.no_driver_found",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "CANCELED",
+  "terminal": true,
+  "reason": "NO_DRIVERS_AVAILABLE"
+}
+```
+
+---
+
+### 6.12 Booking Cancelled (`booking.cancelled`)
+
+Emitted when passenger cancels ride via REST API or worker closes an expired trip.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "PASSENGER",
+  "passengerId": "usr_991820aabb",
+  "eventName": "booking.cancelled",
+  "bookingId": "BK-100492",
+  "bookingType": "NORMAL",
+  "status": "CANCELED",
+  "cancellation": {
+    "canceledBy": "PASSENGER",
+    "cancellationReason": "Changed my mind",
+    "cancelledAt": "2026-03-23T04:45:00.000Z"
+  },
+  "currentStage": null,
+  "isPaused": false
+}
+```
+
+---
+
+### 6.13 Live Vehicle GPS Tracking in Booking Room (`driver.location.updated`)
+
+Broadcast to all subscribed sockets in `merchant:<merchantId>:booking:<bookingId>` whenever the assigned driver emits `driver:updateLocation`.
+
+#### Event Payload Preview
+
+```json
+{
+  "audience": "BOOKING",
+  "driverId": "drv_881920aabb",
+  "bookingId": "BK-100492",
+  "latitude": 28.5562,
+  "longitude": 77.1,
+  "heading": 182.5,
+  "emittedAt": "2026-03-23T04:46:00.000Z"
+}
+```
+
+---
+
+## 7. Master Event Directory & Transport Matrix
+
+| Event Name | Direction | Room Target | Primary Recipient | Business Purpose |
+|---|---|---|---|---|
+| `socket.ready` | S → C | Connected Socket | Passenger / Driver | Connection confirmation & session context payload. |
+| `auth.session.replaced` | S → C | `session:<sId>` | Previous Device | Concurrent session invalidation & forced disconnect. |
+| `socket.snapshot_error` | S → C | Connected Socket | Passenger / Driver | Notifies frontend that snapshot recovery failed. |
+| `booking.subscribe` | C → S | Gateway | N/A | Subscribes socket to `booking:<bId>` room for live updates. |
+| `booking.unsubscribe` | C → S | Gateway | N/A | Unsubscribes socket from `booking:<bId>` room. |
+| `driver:updateLocation` | C → S | Gateway | N/A | Driver GPS position push (lat, lng, heading, bookingId). |
+| `driver.active.snapshot` | S → C | Driver Socket | Driver App | Reconnect snapshot of driver's active trip state. |
+| `driver.request.new` | S → C | `driver:<dId>` | Driver App | Dispatch radar offer with trip estimate & passenger info. |
+| `driver.request.updated` | S → C | `driver:<dId>` | Accepting Driver | Confirms driver acceptance of booking request. |
+| `driver.request.removed` | S → C | `driver:<dId>` | Other Drivers | Removes offer (expired, declined, taken by other driver). |
+| `driver.booking.updated` | S → C | `driver:<dId>` | Driver App | Driver trip status milestone updates (ARRIVED, IN_PROGRESS, etc.). |
+| `driver.location.updated` | S → C | `driver:<dId>` & `booking:<bId>` | Driver & Rider | GPS position echo to driver and live map broadcast to rider. |
+| `booking.active.snapshot` | S → C | Passenger Socket | Passenger App | Reconnect snapshot of rider's active booking state. |
+| `booking.searching` | S → C | `passenger:<pId>` | Passenger App | Radar search initiated, shows nearby driver count. |
+| `booking.driver_assigned` | S → C | `passenger:<pId>` | Passenger App | Driver accepted ride; reveals driver & car details. |
+| `booking.driver_arrived` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | Driver reached pickup spot; displays ride OTP. |
+| `booking.trip_started` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | OTP verified, trip begun; switches to live destination ETA. |
+| `booking.return_trip_started` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | Outstation round-trip return leg initiated. |
+| `booking.trip_completed` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | Ride completed at destination; opens fare invoice & review. |
+| `booking.cash_collected` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | Confirms cash payment receipt from driver. |
+| `booking.driver_cancelled` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | Driver cancelled before start; platform redispatches. |
+| `booking.driver_no_show` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | Driver marked passenger no-show; ride terminated. |
+| `booking.no_driver_found` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | Driver search status (searching vs cancelled). |
+| `booking.cancelled` | S → C | `passenger:<pId>` & `booking:<bId>` | Passenger App | Booking cancelled by passenger or system worker. |

@@ -1,0 +1,421 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/Finance" />
+
+# Driver Finance, Wallet, Earnings & Cash Collection Management
+
+The **Driver Finance & Cash Collection Module** governs driver digital wallet ledgers, real-time trip earnings aggregation, milestone reward coin redemptions into withdrawable cash, and cash-in-hand remittance tracking for fleet drivers.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All driver financial endpoints under `/v1/driverFinance` are guarded by enterprise security gates:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Confirms driver account is in good standing.
+- `requireAnyRole(['DRIVER'])`: Enforces role-based isolation, restricting access exclusively to registered drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS subscription entitles mobile driver app access.
+
+---
+
+## 1. Driver Digital Wallet & Reward Coins APIs
+
+### 1.1 Get Driver Wallet Balance
+
+`GET /v1/driverFinance/wallet`
+
+Retrieves the driver's current prepaid wallet balance, ledger currency, and wallet account status.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves calling driver identity from `req.user.uid`.
+- Ensures digital wallet record is provisioned via `ensureDriverWallet()`.
+- Returns active wallet balance and timestamps.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver wallet fetched successfully.",
+  "data": {
+    "wallet": {
+      "id": "wal_drv_991823aabb",
+      "userId": "usr_drv_881923aabbcc",
+      "balance": 2450.00,
+      "currency": "INR",
+      "createdAt": "2026-01-10T10:00:00.000Z",
+      "updatedAt": "2026-03-22T11:45:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.2 Get Wallet Transaction History Ledger
+
+`GET /v1/driverFinance/wallet/history`
+
+Retrieves a chronological audit ledger of all wallet transactions (trip fare credits, platform commission debits, reward coin redemptions, and manual topups).
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `50` | Transactions per page. |
+| `type` | `string` | Optional | None | `CREDIT`, `DEBIT` | Filter by transaction type. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver wallet history fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "id": "wtx_drv_001",
+        "walletId": "wal_drv_991823aabb",
+        "type": "CREDIT",
+        "amount": 280.00,
+        "balanceAfter": 2450.00,
+        "description": "Online payment for ride BK-100492",
+        "bookingId": "BK-100492",
+        "createdAt": "2026-03-22T12:45:00.000Z"
+      },
+      {
+        "id": "wtx_drv_002",
+        "walletId": "wal_drv_991823aabb",
+        "type": "DEBIT",
+        "amount": 35.00,
+        "balanceAfter": 2170.00,
+        "description": "Platform commission fee for ride BK-100490",
+        "bookingId": "BK-100490",
+        "createdAt": "2026-03-22T11:15:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 142,
+      "totalPages": 15
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Get Reward Coins Ledger & Balance
+
+`GET /v1/driverFinance/reward/history`
+
+Retrieves the driver's current reward coins balance and transaction history (coins accrued from completed trip milestones or referral bonuses).
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Page number. |
+| `limit` | `integer` | Optional | `10` | Items per page. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver reward history fetched successfully.",
+  "data": {
+    "rewardCoins": 750,
+    "transactions": [
+      {
+        "id": "rew_tx_drv_01",
+        "coins": 100,
+        "type": "CREDIT",
+        "sourceType": "RIDE_MILESTONE",
+        "description": "Completed 10 rides weekend bonus",
+        "createdAt": "2026-03-21T20:00:00.000Z"
+      },
+      {
+        "id": "rew_tx_drv_02",
+        "coins": 250,
+        "type": "CREDIT",
+        "sourceType": "REFERRAL_BONUS",
+        "description": "Driver referral bonus for inviting Rajesh K.",
+        "createdAt": "2026-03-20T14:30:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 8,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.4 Redeem Reward Coins to Wallet Cash
+
+`POST /v1/driverFinance/wallet/redeem-reward-coins`
+
+Converts accumulated reward coins into digital wallet cash balance based on merchant conversion rates (e.g. 100 coins = ₹50).
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "coins": 200
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `coins` | `integer` | **Required** | Positive integer | Number of reward coins to redeem. |
+
+#### Business Logic
+- Validates that `coins` is a positive integer.
+- Checks that driver's `User.rewardCoins >= coins`. If insufficient, returns `400 Bad Request` (`"Insufficient reward coins."`).
+- Retrieves tenant reward coin conversion rate settings.
+- Inside `prisma.$transaction`:
+  - Debits coins from user reward coin ledger (`debitRewardCoins()`).
+  - Credits equivalent cash amount into `Wallet` table.
+  - Logs a `CREDIT` transaction in `WalletTransaction` with description `"Reward coins redemption"`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Reward coins redeemed successfully.",
+  "data": {
+    "redeemedCoins": 200,
+    "cashAdded": 100.00,
+    "newWalletBalance": 2550.00,
+    "remainingCoins": 550
+  }
+}
+```
+
+---
+
+## 2. Driver Earnings & Performance Analytics APIs
+
+### 2.1 Get Driver Earnings Summary & KPIs
+
+`GET /v1/driverFinance/earnings/summary`
+
+Delivers a high-level KPI dashboard of total lifetime earnings, completed trip counts, wallet balances, and latest completed rides.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver earnings summary fetched successfully.",
+  "data": {
+    "wallet": {
+      "id": "wal_drv_991823aabb",
+      "userId": "usr_drv_881923aabbcc",
+      "balance": 2450.00,
+      "createdAt": "2026-01-10T10:00:00.000Z",
+      "updatedAt": "2026-03-22T11:45:00.000Z"
+    },
+    "stats": {
+      "totalTrips": 328,
+      "earnings": 98450.00
+    },
+    "recentTrips": [
+      {
+        "bookingId": "BK-100492",
+        "displayId": "BK-100492",
+        "type": "LOCAL",
+        "status": "COMPLETED",
+        "route": "Terminal 3, IGI Airport, New Delhi -> Cyber City, Gurugram, Haryana",
+        "fare": 320.00,
+        "createdAt": "2026-03-22T12:00:00.000Z",
+        "completedAt": "2026-03-22T12:45:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 2.2 Get Recent Trip Earnings (Paginated)
+
+`GET /v1/driverFinance/earnings/recent`
+
+Retrieves a detailed paginated statement of completed rides with individual gross fares and completion timestamps.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `50` | Trips per page. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver recent earnings fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "bookingId": "BK-100492",
+        "displayId": "BK-100492",
+        "status": "COMPLETED",
+        "type": "LOCAL",
+        "route": "Terminal 3, IGI Airport, New Delhi -> Cyber City, Gurugram, Haryana",
+        "fare": 320.00,
+        "createdAt": "2026-03-22T12:00:00.000Z",
+        "completedAt": "2026-03-22T12:45:00.000Z"
+      },
+      {
+        "bookingId": "BK-100489",
+        "displayId": "BK-100489",
+        "status": "COMPLETED",
+        "type": "LOCAL",
+        "route": "Sector 18 Metro Station, Noida -> Connaught Place, New Delhi",
+        "fare": 270.00,
+        "createdAt": "2026-03-22T10:15:00.000Z",
+        "completedAt": "2026-03-22T11:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 328,
+      "totalPages": 33
+    }
+  }
+}
+```
+
+---
+
+## 3. Cash Collection & Remittance APIs (`/v1/driverFinance/cash-collection`)
+
+### 3.1 Get Driver Cash-in-Hand Collection Summary
+
+`GET /v1/driverFinance/cash-collection/summary`
+
+Tracks cumulative cash fares physically collected from riders, total remittances deposited at the merchant depot, and pending unremitted cash limits.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Sums all completed `paymentMethod: 'CASH'` rides where `driverId = req.userId`.
+- Sums all `status: 'VERIFIED'` cash collection deposits submitted to the merchant (`MerchantCashCollection`).
+- Calculates `pendingCashToSubmit = totalCashCollected - totalCashSubmitted`.
+- **Threshold Risk Status:**
+  - `NORMAL`: Pending cash < ₹1,000.
+  - `WARNING`: Pending cash >= ₹1,000 (app prompts driver to deposit funds).
+  - `OVERDUE`: Pending cash >= ₹1,500 (dispatch may restrict further cash rides).
+- Returns last verified depot submission receipt details.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver cash collection summary fetched successfully.",
+  "data": {
+    "isMerchantOwned": true,
+    "pendingCashToSubmit": 420.00,
+    "thisMonthCashSubmitted": 3500.00,
+    "totalCashSubmitted": 12800.00,
+    "totalCashCollected": 13220.00,
+    "currency": "INR",
+    "currencySymbol": "₹",
+    "status": "NORMAL",
+    "lastSubmission": {
+      "id": "col_sub_0091",
+      "receiptNumber": "RCPT-2026-0091",
+      "amount": 2000.00,
+      "collectionDate": "2026-03-20T17:30:00.000Z",
+      "collectedByName": "Amit Sharma (Depot Cashier)"
+    }
+  }
+}
+```
+
+---
+
+### 3.2 Get Cash Submission History Ledger
+
+`GET /v1/driverFinance/cash-collection/history`
+
+Retrieves a paginated statement of all cash remittance deposits submitted by the driver to merchant cashiers with verification statuses (`VERIFIED`, `PENDING`, `REJECTED`).
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `50` | Deposit records per page. |
+| `status` | `string` | Optional | None | `VERIFIED`, `PENDING`, `REJECTED` | Remittance verification status. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver cash collection history fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "id": "col_sub_0091",
+        "receiptNumber": "RCPT-2026-0091",
+        "amount": 2000.00,
+        "paymentMode": "CASH",
+        "status": "VERIFIED",
+        "collectionDate": "2026-03-20T17:30:00.000Z",
+        "collectedBy": {
+          "fullName": "Amit Sharma",
+          "userRole": "STAFF"
+        },
+        "notes": "Cash deposited at South Delhi depot counter"
+      },
+      {
+        "id": "col_sub_0088",
+        "receiptNumber": "RCPT-2026-0088",
+        "amount": 1500.00,
+        "paymentMode": "UPI",
+        "status": "VERIFIED",
+        "collectionDate": "2026-03-15T18:00:00.000Z",
+        "collectedBy": {
+          "fullName": "Amit Sharma",
+          "userRole": "STAFF"
+        },
+        "notes": "UPI transfer to merchant QR code"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 12,
+      "totalPages": 2
+    }
+  }
+}
+```

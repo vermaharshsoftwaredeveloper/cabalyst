@@ -1,0 +1,249 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Settings" />
+
+# Merchant Platform Settings & Organization Configuration
+
+The **Merchant Settings Module** governs tenant-level operational policies, organization contact profiles, custom SMTP email gateways, vehicle fleet manufacturing year restrictions, customer support coordinates, and active ride service modules. Service module toggles are strictly bounded and gated by the merchant's SaaS subscription plan entitlements.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/settings` are secured by enterprise authorization middlewares:
+- `authMiddleware`: Validates merchant JWT bearer authorization header and extracts `req.user`.
+- `requireActiveAccount()`: Verifies tenant account is active and in good standing.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantWebAccess()`: Verifies SaaS subscription tier permits access to the Web Dashboard.
+- `requirePermission('SETTINGS', 'read' | 'update', { allowRoles: ['MERCHANT_OWNER', 'MERCHANT_ADMIN'] })`: Restricts viewing and modification strictly to Organization Owners and Executive Administrators.
+
+---
+
+## 1. Static Configuration Keys & SaaS Feature Gating
+
+Platform settings use a dot-notated catalog of 18 configuration keys mapped directly to database columns and entitlement gates:
+
+| API Configuration Key | DB Column | Data Type | SaaS Plan Gated? | SaaS Entitlement Key | Description |
+|---|---|---|---|---|---|
+| `service.local_rides` | `localRides` | `boolean` | **Yes** | `LOCAL_RIDE` | Enables point-to-point intra-city taxi dispatching. |
+| `service.rental_rides` | `rentalRides` | `boolean` | **Yes** | `RENTAL` | Enables hourly package-based vehicle rentals. |
+| `service.outstation_rides` | `outstationRides` | `boolean` | **Yes** | `OUTSTATION` | Enables inter-city one-way and round-trip bookings. |
+| `service.airport_rides` | `airportRides` | `boolean` | **Yes** | `AIRPORT` | Enables dedicated airport flat-rate terminal transfers. |
+| `service.parcel_delivery` | `parcelDelivery` | `boolean` | **Yes** | `PARCEL` | Enables on-demand package courier and delivery services. |
+| `pricing.tipping` | `tipping` | `boolean` | No | None | Prompts passengers for post-ride driver tipping. |
+| `driver.pause_ride_shop_stop` | `pauseRides` | `boolean` | No | None | Permits drivers and riders to pause ongoing trips for errand stops. |
+| `supportEmail` | `supportEmail` | `string` | No | None | Organization customer support email displayed in mobile apps. |
+| `supportNumber` | `supportNumber` | `string` | No | None | Organization support hotline phone number. |
+| `mailHost` | `mailHost` | `string` | No | None | Custom SMTP server hostname (e.g. `smtp.sendgrid.net`). |
+| `mailPort` | `mailPort` | `integer` | No | None | Custom SMTP port (e.g. `587` or `465`). |
+| `mailUser` | `mailUser` | `string` | No | None | SMTP authentication username. |
+| `mailPass` | `mailPass` | `string` | No | None | SMTP authentication password (masked in GET responses). |
+| `companyName` | `companyName` | `string` | No | None | Tenant fleet branding trade name. |
+| `companyAddress` | `companyAddress` | `string` | No | None | Tenant public headquarters address printed on invoices. |
+| `companyPincode` | `companyPincode` | `string` | No | None | Tenant postal code. |
+| `companyIcon` | `companyIcon` | `string` | No | None | Secure URL for public brand logo. |
+| `minAllowedYear` | `minAllowedYear` | `integer` | No | None | Minimum vehicle manufacturing model year permitted for driver onboarding (e.g. `2015`). |
+
+---
+
+## 2. Settings APIs
+
+### 2.1 Get Merchant Platform Settings
+
+`GET /v1/merchant/settings/`
+
+Fetches organization profile details, allowed SaaS service entitlements, active platform toggles, operational contacts, branding, and masked SMTP parameters.
+
+#### Path & Query Parameters
+
+This endpoint takes no path or query parameters.
+
+#### Business Logic
+- Scopes lookup strictly to `merchantId`.
+- Auto-initializes default `MerchantSetting` row if tenant settings have not yet been provisioned.
+- Evaluates `MerchantFeatureAccess` and subscription plan entitlements (`allowedServices`).
+- **Dynamic Feature Masking:** Any service toggle (e.g. `service.rental_rides`, `service.parcel_delivery`) whose underlying capability (`RENTAL`, `PARCEL`) is not entitled in the merchant's plan is automatically omitted from the `settings` response map.
+- **SMTP Credential Security:** The `mailPass` field is securely masked as `••••••••` if present, or `null` if unconfigured.
+- Converts numerical columns (`mailPort`, `minAllowedYear`) to numbers.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant platform settings fetched successfully.",
+  "data": {
+    "profile": {
+      "name": "MetroFleet Mobility Pvt Ltd",
+      "legalName": "MetroFleet Mobility Technologies Private Limited",
+      "contactName": "Vikram Malhotra",
+      "email": "admin@metrofleet.com",
+      "phoneNo": "9811002233",
+      "address": "Level 4, Metro Tower, MG Road, Gurugram, Haryana 122002"
+    },
+    "settings": {
+      "service.local_rides": true,
+      "service.rental_rides": true,
+      "service.outstation_rides": true,
+      "service.airport_rides": true,
+      "service.parcel_delivery": false,
+      "pricing.tipping": true,
+      "driver.pause_ride_shop_stop": true,
+      "supportEmail": "support@metrofleet.com",
+      "supportNumber": "+91-9811002244",
+      "mailHost": "smtp.sendgrid.net",
+      "mailPort": 587,
+      "mailUser": "apikey",
+      "mailPass": "••••••••",
+      "companyName": "MetroFleet Cabs",
+      "companyAddress": "Level 4, Metro Tower, MG Road, Gurugram, Haryana",
+      "companyPincode": "122002",
+      "companyIcon": "https://assets.metrofleet.com/branding/logo.png",
+      "minAllowedYear": 2016
+    },
+    "allowedServices": [
+      "LOCAL_RIDE",
+      "RENTAL",
+      "OUTSTATION",
+      "AIRPORT",
+      "PARCEL"
+    ]
+  }
+}
+```
+
+---
+
+### 2.2 Update Merchant Platform Settings
+
+`PATCH /v1/merchant/settings/`
+
+Performs an atomic update of organization contact details and platform configuration keys. Validates subscription plan entitlements, ignores masked SMTP passwords, and generates an immutable audit log record.
+
+#### Path & Query Parameters
+
+This endpoint takes no path or query parameters.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "profile": {
+    "name": "MetroFleet Mobility Pvt Ltd",
+    "legalName": "MetroFleet Mobility Technologies Private Limited",
+    "contactName": "Vikram Malhotra",
+    "email": "operations@metrofleet.com",
+    "phoneNo": "9811002233",
+    "address": "Level 5, Metro Tower, Cyber City, Gurugram 122002"
+  },
+  "settings": {
+    "service.local_rides": true,
+    "service.rental_rides": true,
+    "service.outstation_rides": true,
+    "service.airport_rides": true,
+    "service.parcel_delivery": true,
+    "pricing.tipping": true,
+    "driver.pause_ride_shop_stop": false,
+    "supportEmail": "help@metrofleet.com",
+    "supportNumber": "+91-9811002299",
+    "mailHost": "smtp.sendgrid.net",
+    "mailPort": 587,
+    "mailUser": "apikey",
+    "mailPass": "••••••••",
+    "companyName": "MetroFleet Express",
+    "companyAddress": "Level 5, Cyber City, Gurugram",
+    "companyPincode": "122002",
+    "companyIcon": "https://assets.metrofleet.com/branding/logo-v2.png",
+    "minAllowedYear": 2017
+  }
+}
+```
+
+#### Field Specifications: `profile` Object
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `name` | `string` | Optional | Max: 150 chars | Public organization / business operating name. |
+| `legalName` | `string` | Optional | Max: 200 chars | Formal incorporated legal company name. |
+| `contactName` | `string` | Optional | Max: 100 chars | Primary administrative contact person. |
+| `email` | `string` | Optional | Valid email format | Primary organizational contact email. Must be globally unique across all merchants. |
+| `phoneNo` | `string` | Optional | 10-15 digits | Primary contact phone number. Must be globally unique across all merchants. |
+| `address` | `string` | Optional | Free text string | Corporate headquarters postal address. |
+
+#### Field Specifications: `settings` Object
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `service.local_rides` | `boolean` | Optional | `true` or `false` | Enables intra-city taxi bookings. Requires `LOCAL_RIDE` SaaS entitlement. |
+| `service.rental_rides` | `boolean` | Optional | `true` or `false` | Enables hourly package rentals. Requires `RENTAL` SaaS entitlement. |
+| `service.outstation_rides` | `boolean` | Optional | `true` or `false` | Enables outstation trips. Requires `OUTSTATION` SaaS entitlement. |
+| `service.airport_rides` | `boolean` | Optional | `true` or `false` | Enables airport transfers. Requires `AIRPORT` SaaS entitlement. |
+| `service.parcel_delivery` | `boolean` | Optional | `true` or `false` | Enables courier deliveries. Requires `PARCEL` SaaS entitlement. |
+| `pricing.tipping` | `boolean` | Optional | `true` or `false` | Enables tipping prompt on passenger ride completion. |
+| `driver.pause_ride_shop_stop` | `boolean` | Optional | `true` or `false` | Enables mid-ride pausing for passenger shopping/errands. |
+| `supportEmail` | `string` | Optional | Valid email | Dedicated customer service email. |
+| `supportNumber` | `string` | Optional | Valid phone format | Dedicated customer service telephone helpline. |
+| `mailHost` | `string` | Optional | Valid hostname / IP | SMTP gateway hostname. |
+| `mailPort` | `integer` | Optional | Standard ports: `587`, `465`, `25` | SMTP port number. |
+| `mailUser` | `string` | Optional | Alphanumeric | SMTP authentication username. |
+| `mailPass` | `string` | Optional | String | SMTP authentication password. If passed as `••••••••`, existing password is kept unchanged. |
+| `companyName` | `string` | Optional | Max: 100 chars | Brand trade name displayed on mobile applications. |
+| `companyAddress` | `string` | Optional | Free text | Brand address printed on passenger digital receipts. |
+| `companyPincode` | `string` | Optional | Valid postal code | Postal pincode for company headquarters. |
+| `companyIcon` | `string` | Optional | HTTPS URL | Brand logo image displayed in mobile applications. |
+| `minAllowedYear` | `integer` | Optional | Min: 2000, Max: Current Year | Vehicle manufacturing model year cutoff for driver vehicle onboarding. |
+
+#### Business Logic
+- **Unique Constraint Verification:** If `email` or `phoneNo` is changed, verifies that no other tenant in the database currently uses those credentials. If duplicate found, rejects with `400 Bad Request` (`"Email is already in use by another merchant."`).
+- **Whitelist Key Validation:** Any unrecognized setting key passed outside `KEY_FIELD_MAP` causes request rejection with `400 Bad Request` (`"Invalid setting keys: ..."`).
+- **Strict SaaS Entitlement Gate:** If the merchant attempts to enable a service toggle (e.g. `service.parcel_delivery: true`) that is not included in their SaaS subscription plan (`allowedServices`), the request is immediately rejected with `400 Bad Request`:
+  `"These services are not allowed in your subscription plan: service.parcel_delivery"`.
+- **Selective SMTP Password Update:** If `mailPass` is passed as `••••••••` or omitted, the system ignores it and retains the existing secret without overwriting.
+- **Database Transaction (`prisma.$transaction`):** Profile changes and setting modifications are executed atomically.
+- **Immutable Audit Logging:** Automatically logs an entry into `MerchantAuditLog` under action `UPDATE_MERCHANT_SETTINGS`, storing the actor UID (`performedBy`), old values, and new values for organizational audit trails.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant platform settings updated successfully.",
+  "data": {
+    "profile": {
+      "name": "MetroFleet Mobility Pvt Ltd",
+      "legalName": "MetroFleet Mobility Technologies Private Limited",
+      "contactName": "Vikram Malhotra",
+      "email": "operations@metrofleet.com",
+      "phoneNo": "9811002233",
+      "address": "Level 5, Metro Tower, Cyber City, Gurugram 122002"
+    },
+    "settings": {
+      "service.local_rides": true,
+      "service.rental_rides": true,
+      "service.outstation_rides": true,
+      "service.airport_rides": true,
+      "service.parcel_delivery": true,
+      "pricing.tipping": true,
+      "driver.pause_ride_shop_stop": false,
+      "supportEmail": "help@metrofleet.com",
+      "supportNumber": "+91-9811002299",
+      "mailHost": "smtp.sendgrid.net",
+      "mailPort": 587,
+      "mailUser": "apikey",
+      "mailPass": "••••••••",
+      "companyName": "MetroFleet Express",
+      "companyAddress": "Level 5, Cyber City, Gurugram",
+      "companyPincode": "122002",
+      "companyIcon": "https://assets.metrofleet.com/branding/logo-v2.png",
+      "minAllowedYear": 2017
+    },
+    "allowedServices": [
+      "LOCAL_RIDE",
+      "RENTAL",
+      "OUTSTATION",
+      "AIRPORT",
+      "PARCEL"
+    ]
+  }
+}
+```

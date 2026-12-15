@@ -1,0 +1,378 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Access" />
+
+# Merchant Owner Access Grants & Privilege Delegation
+
+The **Merchant Access Grants Module** provides owner-exclusive authorization controls. It allows the **Merchant Owner** to delegate fine-grained operational permissions to specific staff members without modifying their global role templates. Every grant delegation, amendment, and revocation is tracked in a dedicated security audit trail.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/access` enforce the strictest administrative isolation in the system:
+- `authMiddleware`: Validates JWT bearer token and populates `req.user`.
+- `requireActiveAccount()`: Verifies tenant account is active.
+- `requireMerchantAdmin(['MERCHANT_OWNER'])`: **Exclusively restricted to Merchant Owners**. Sub-admins and staff members receive `403 Forbidden` if they attempt to invoke grant management.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant isolation.
+- `requireMerchantWebAccess()`: Verifies SaaS subscription tier permits access to the Web Dashboard.
+- `requireMerchantOperation('USER_MANAGEMENT' | 'REPORTS', 'read' | 'create' | 'update' | 'delete')`: Enforces granular capability flags.
+
+---
+
+## 1. Access Grants APIs
+
+### 1.1 List Access Grants
+
+`GET /v1/merchant/access/grants`
+
+Retrieves a paginated list of active and historical operational access grants assigned to staff members.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Grants per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive filter matching staff name, email, or display ID. |
+| `userId` | `string` | Optional | None | User UID | Filter grants assigned to a specific employee. |
+| `featureKey` | `string` | Optional | None | System feature key | Filter grants by target module (e.g. `MANAGE_TRIPS`). |
+| `isActive` | `boolean` | Optional | None | `true`, `false` | Filter active versus revoked grants. |
+
+#### Business Logic
+- Scopes search strictly to `merchantId`.
+- Eagerly loads recipient employee profile (`user`) and authorizer metadata (`grantedByUser`).
+- Orders entries descending by `createdAt`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant access grants fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "grant_881923aabbcc",
+        "merchantId": "mer_491823aabbcc",
+        "userId": "usr_staff_771821ddeeff",
+        "featureKey": "MANAGE_TRIPS",
+        "operations": ["read", "create", "assign"],
+        "isActive": true,
+        "grantedBy": "usr_owner_991823aabbcc",
+        "createdAt": "2026-03-01T10:00:00.000Z",
+        "updatedAt": "2026-03-01T10:00:00.000Z",
+        "user": {
+          "uid": "usr_staff_771821ddeeff",
+          "displayId": "MER-881923789",
+          "fullName": "Pooja Sharma",
+          "email": "pooja.s@metrofleet.com",
+          "phoneNo": "9822334455",
+          "userRole": "MERCHANT_STAFF"
+        },
+        "grantedByUser": {
+          "uid": "usr_owner_991823aabbcc",
+          "displayId": "MER-100001",
+          "fullName": "Amit Singhal",
+          "email": "owner@metrofleet.com",
+          "phoneNo": "9811998877",
+          "userRole": "MERCHANT_OWNER"
+        }
+      }
+    ],
+    "pagination": {
+      "total": 1,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.2 Create Access Grant
+
+`POST /v1/merchant/access/grants`
+
+Issues a direct module privilege grant to a designated staff member.
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `userId` | `string` | **Required** | Valid User UID belonging to tenant | Target employee identifier. |
+| `featureKey` | `string` | **Required** | Valid `MerchantFeatureKey` | Target system module (e.g. `MANAGE_TRIPS`, `PRICING_RULES`). |
+| `operations` | `array` | **Required** | Array of non-empty action strings | Operational actions granted: `read`, `create`, `update`, `delete`, `approve`, `reject`, `assign`, `export`. |
+
+#### Request Body Preview
+
+```json
+{
+  "userId": "usr_staff_771821ddeeff",
+  "featureKey": "MANAGE_TRIPS",
+  "operations": ["read", "create", "assign"]
+}
+```
+
+#### Business Logic
+- Verifies caller is `MERCHANT_OWNER`.
+- Verifies target user belongs to caller's `merchantId` and is not deleted.
+- Validates that the merchant's SaaS subscription actually includes the target `featureKey` and that the requested `operations` are subset of the tenant's entitlements.
+- Ensures no duplicate active grant exists for this user and feature.
+- Inserts row in `MerchantAccessGrant`.
+- Writes an immutable access audit entry (`CREATE_ACCESS_GRANT`).
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant access grant created successfully",
+  "data": {
+    "item": {
+      "id": "grant_881923aabbcc",
+      "merchantId": "mer_491823aabbcc",
+      "userId": "usr_staff_771821ddeeff",
+      "featureKey": "MANAGE_TRIPS",
+      "operations": ["read", "create", "assign"],
+      "isActive": true,
+      "grantedBy": "usr_owner_991823aabbcc",
+      "createdAt": "2026-03-01T10:00:00.000Z",
+      "updatedAt": "2026-03-01T10:00:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.3 Get Access Grant by ID
+
+`GET /v1/merchant/access/grants/:id`
+
+Retrieves specifications, granted operations, and authorizer attribution for a specific access grant.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Grant UUID string | Identifier of the target grant. |
+
+#### Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Confirms grant exists and belongs to caller's `merchantId`. Returns `404 Not Found` if missing.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant access grant fetched successfully",
+  "data": {
+    "item": {
+      "id": "grant_881923aabbcc",
+      "merchantId": "mer_491823aabbcc",
+      "userId": "usr_staff_771821ddeeff",
+      "featureKey": "MANAGE_TRIPS",
+      "operations": ["read", "create", "assign"],
+      "isActive": true,
+      "grantedBy": "usr_owner_991823aabbcc",
+      "createdAt": "2026-03-01T10:00:00.000Z",
+      "updatedAt": "2026-03-01T10:00:00.000Z",
+      "user": {
+        "uid": "usr_staff_771821ddeeff",
+        "displayId": "MER-881923789",
+        "fullName": "Pooja Sharma",
+        "email": "pooja.s@metrofleet.com",
+        "userRole": "MERCHANT_STAFF"
+      }
+    }
+  }
+}
+```
+
+---
+
+### 1.4 Update Access Grant
+
+`PUT /v1/merchant/access/grants/:id`
+
+Modifies the set of operational capabilities delegated under an existing access grant.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Grant UUID string | Target grant identifier. |
+
+#### Field Specification Matrix
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `operations` | `array` | **Required** | Array of valid action strings | Updated action set (e.g. `["read", "create", "update", "assign"]`). |
+
+#### Request Body Preview
+
+```json
+{
+  "operations": ["read", "create", "update", "assign", "export"]
+}
+```
+
+#### Business Logic
+- Validates that caller is `MERCHANT_OWNER`.
+- Validates that requested operations remain within the tenant's plan entitlements.
+- Updates `MerchantAccessGrant` and logs audit entry (`UPDATE_ACCESS_GRANT`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant access grant updated successfully",
+  "data": {
+    "item": {
+      "id": "grant_881923aabbcc",
+      "merchantId": "mer_491823aabbcc",
+      "userId": "usr_staff_771821ddeeff",
+      "featureKey": "MANAGE_TRIPS",
+      "operations": ["read", "create", "update", "assign", "export"],
+      "isActive": true,
+      "updatedAt": "2026-03-01T10:30:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+### 1.5 Revoke Access Grant
+
+`PATCH /v1/merchant/access/grants/:id/revoke`
+
+Immediately revokes an operational grant, withdrawing delegated capabilities from the staff member.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Grant UUID string | Target grant identifier to revoke. |
+
+#### Query Parameters / Request Body
+
+This endpoint takes no parameters and an empty request body `{}`.
+
+#### Business Logic
+- Sets `isActive = false` in `MerchantAccessGrant`.
+- Writes an access audit log entry (`REVOKE_ACCESS_GRANT`).
+- Delegated capabilities immediately cease on the employee's next API request.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant access grant revoked successfully",
+  "data": {
+    "item": {
+      "id": "grant_881923aabbcc",
+      "isActive": false,
+      "updatedAt": "2026-03-01T10:45:00.000Z"
+    }
+  }
+}
+```
+
+---
+
+## 2. Access Grants Security Audit Logs
+
+### 2.1 List Access Audit Logs
+
+`GET /v1/merchant/access/audit-logs`
+
+Fetches an audit trail specifically recording grant delegations, capability expansions, and revocations performed by the merchant owner.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Logs per page. |
+| `targetUserId` | `string` | Optional | None | User UID | Filter logs concerning a specific employee. |
+| `action` | `string` | Optional | None | `CREATE_ACCESS_GRANT`, `UPDATE_ACCESS_GRANT`, `REVOKE_ACCESS_GRANT` | Filter by grant action. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant access audit logs fetched successfully",
+  "data": {
+    "items": [
+      {
+        "id": "aud_grnt_112233",
+        "merchantId": "mer_491823aabbcc",
+        "targetUserId": "usr_staff_771821ddeeff",
+        "featureKey": "MANAGE_TRIPS",
+        "action": "CREATE_ACCESS_GRANT",
+        "oldValue": null,
+        "newValue": {
+          "operations": ["read", "create", "assign"]
+        },
+        "performedBy": "usr_owner_991823aabbcc",
+        "createdAt": "2026-03-01T10:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 1,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 2.2 Get Access Audit Log by ID
+
+`GET /v1/merchant/access/audit-logs/:id`
+
+Retrieves detailed payload diffs and attribution for a single grant audit entry.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `id` | `string` | **Required** | Audit log ID string | Target log identifier. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant access audit log fetched successfully",
+  "data": {
+    "item": {
+      "id": "aud_grnt_112233",
+      "merchantId": "mer_491823aabbcc",
+      "targetUserId": "usr_staff_771821ddeeff",
+      "featureKey": "MANAGE_TRIPS",
+      "action": "CREATE_ACCESS_GRANT",
+      "oldValue": null,
+      "newValue": {
+        "operations": ["read", "create", "assign"]
+      },
+      "performedBy": "usr_owner_991823aabbcc",
+      "createdAt": "2026-03-01T10:00:00.000Z"
+    }
+  }
+}
+```

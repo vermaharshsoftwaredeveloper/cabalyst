@@ -1,0 +1,1 @@
+ALTER TYPE "MerchantFeatureKey" ADD VALUE IF NOT EXISTS 'EMAIL';

@@ -1,0 +1,54 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Merchant Management/App Wise/Architecture" />
+
+# Architecture
+
+## Current shape
+
+- Platform admin APIs manage merchants.
+- Merchant identity is stored in the database as a root tenant record.
+- Merchant users are linked with `merchantId`.
+- Auth middleware resolves the active merchant and attaches it to the request.
+- Socket auth carries the same merchant context.
+
+## Main building blocks
+
+- Prisma schema
+- admin merchant routes
+- auth and session helpers
+- merchant middleware
+- JWT payload helpers
+- socket server context
+- platform admin permissions
+
+## Tenant boundary
+
+The implementation follows this rule:
+
+- one backend
+- many merchants
+- every merchant-scoped query must filter by `merchantId`
+
+## Feature access model
+
+Merchant feature access is stored separately from the merchant record so the platform can turn capabilities on or off without changing code.
+
+Examples of feature keys:
+
+- `LOCAL_RIDE`
+- `LIVE_TRACKING`
+- `RENTAL`
+- `OUTSTATION`
+- `AIRPORT`
+- `PARCEL`
+- `DRIVER_MANAGEMENT`
+- `USER_MANAGEMENT`
+- `PRICING_RULES`
+- `PROMO_CODES`
+- `DOCUMENT_MANAGEMENT`
+- `REPORTS`
+
+## Production goal
+
+The platform should be able to create a merchant, assign features, block it later, and have the runtime honor that change immediately.

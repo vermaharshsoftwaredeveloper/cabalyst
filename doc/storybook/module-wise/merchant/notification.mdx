@@ -1,0 +1,429 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Notifications" />
+
+# Merchant Push Notifications Management
+
+The **Push Notifications Module** allows merchant operators to broadcast instant real-time alerts or schedule automated engagement messages to passengers, fleet drivers, and merchant support staff via Firebase Cloud Messaging (FCM).
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/notification` are guarded by enterprise security middlewares:
+- `authMiddleware`: Validates merchant JWT bearer authorization header.
+- `requireActiveAccount()`: Verifies account is active.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts access to administrative roles.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and binds `req.merchantId` to maintain strict tenant data isolation.
+- `requireMerchantWebAccess()`: Verifies subscription tier permits access to the Web Portal.
+- `requireMerchantOperation('NOTIFICATIONS', 'create' | 'read' | 'update' | 'delete')`: Validates granular RBAC permissions on push broadcasting.
+
+---
+
+## FCM Dispatch Architecture & Automatic Token Hygiene
+
+1. **Multi-Source Token Resolution**:
+   - `MERCHANT_STAFF`: Extracted from `User.deviceToken` where `merchantId` matches and role is `MERCHANT_STAFF`.
+   - `RIDERS`: Extracted from `PassengerProfile.fcmToken` for passengers with at least one booking under this tenant (`bookings.some.merchantId`).
+   - `DRIVERS`: Extracted from `DriverProfile.fcmToken` where driver is registered under this tenant.
+   - `ALL_USERS`: Aggregates device tokens across all three cohorts simultaneously.
+2. **Delivery Payload Optimization**:
+   - Injects `click_action: "FLUTTER_NOTIFICATION_CLICK"` for mobile app deep-linking.
+   - Sets standard iOS APNS badge increment (`badge: 1`) and Android sound channel (`sound: "default"`).
+3. **Dead-Token Cleanup**:
+   - Automatically intercepts Firebase error `messaging/registration-token-not-registered`.
+   - Purges dead registration tokens from the database (`fcmToken = null` or `deviceToken = null`) to maintain delivery hygiene and avoid wasting external FCM quota.
+
+---
+
+## 1. Send Push Notification (Instant Broadcast)
+
+`POST /v1/merchant/notification/send`
+
+Dispatches an immediate live push notification broadcast to the selected user cohort.
+
+### Multi-Variant Breakdown (Rule 10 Mandate)
+
+---
+
+### Variant A: `ALL_USERS` Broadcast
+
+Dispatches alert to all active riders, fleet drivers, and merchant staff.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Non-empty string | Notification headline displayed in mobile push tray. |
+| `message` | `string` | **Required** | Non-empty string | Notification body message. |
+| `audienceType` | `string` | **Required** | Must be `"ALL_USERS"` | Broad broadcast target. |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Severe Weather Advisory - Service Alert",
+  "message": "Heavy monsoon rains reported across Delhi NCR. Expect minor travel delays. Drivers and passengers, please stay safe.",
+  "audienceType": "ALL_USERS"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Push notification sent successfully.",
+  "data": {
+    "id": "camp_all_991823",
+    "title": "Severe Weather Advisory - Service Alert",
+    "message": "Heavy monsoon rains reported across Delhi NCR. Expect minor travel delays. Drivers and passengers, please stay safe.",
+    "audienceType": "ALL_USERS",
+    "audienceLabel": "all",
+    "channel": "PUSH",
+    "status": "SENT",
+    "sentAt": "2026-03-01T10:30:00.000Z",
+    "createdAt": "2026-03-01T10:30:00.000Z",
+    "totalRecipients": 1420,
+    "sent": 1412,
+    "failed": 8,
+    "deliveryMode": "PUSH"
+  }
+}
+```
+
+---
+
+### Variant B: `RIDERS` Target Cohort
+
+Delivers targeted promotional and service updates to passengers who have booked with this merchant.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Non-empty string | Alert headline. |
+| `message` | `string` | **Required** | Non-empty string | Promo notification message. |
+| `audienceType` | `string` | **Required** | Must be `"RIDERS"` | Restricts recipients to passenger accounts. |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Weekend Flat ₹50 Off on Sedan Rides!",
+  "message": "Enjoy hassle-free airport transfers this weekend. Use promo code AIRPORT50 at checkout.",
+  "audienceType": "RIDERS"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Push notification sent successfully.",
+  "data": {
+    "id": "camp_riders_991824",
+    "title": "Weekend Flat ₹50 Off on Sedan Rides!",
+    "message": "Enjoy hassle-free airport transfers this weekend. Use promo code AIRPORT50 at checkout.",
+    "audienceType": "RIDERS",
+    "audienceLabel": "riders",
+    "channel": "PUSH",
+    "status": "SENT",
+    "sentAt": "2026-03-01T10:35:00.000Z",
+    "createdAt": "2026-03-01T10:35:00.000Z",
+    "totalRecipients": 1150,
+    "sent": 1145,
+    "failed": 5,
+    "deliveryMode": "PUSH"
+  }
+}
+```
+
+---
+
+### Variant C: `DRIVERS` Target Cohort
+
+Delivers operational incentives, peak incentive alerts, and safety guidelines to merchant drivers.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Non-empty string | Alert headline. |
+| `message` | `string` | **Required** | Non-empty string | Operational incentive instructions. |
+| `audienceType` | `string` | **Required** | Must be `"DRIVERS"` | Restricts recipients to driver app devices. |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Peak Hour Incentive: ₹300 Bonus Active!",
+  "message": "Complete 5 airport trips between 18:00 and 23:00 tonight to unlock guaranteed ₹300 bonus coins.",
+  "audienceType": "DRIVERS"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Push notification sent successfully.",
+  "data": {
+    "id": "camp_drivers_991825",
+    "title": "Peak Hour Incentive: ₹300 Bonus Active!",
+    "message": "Complete 5 airport trips between 18:00 and 23:00 tonight to unlock guaranteed ₹300 bonus coins.",
+    "audienceType": "DRIVERS",
+    "audienceLabel": "drivers",
+    "channel": "PUSH",
+    "status": "SENT",
+    "sentAt": "2026-03-01T10:40:00.000Z",
+    "createdAt": "2026-03-01T10:40:00.000Z",
+    "totalRecipients": 240,
+    "sent": 238,
+    "failed": 2,
+    "deliveryMode": "PUSH"
+  }
+}
+```
+
+---
+
+### Variant D: `MERCHANT_STAFF` Target Cohort
+
+Transmits priority dispatch broadcasts and internal administrative notices to merchant staff members.
+
+#### Field Specification Table
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Non-empty string | Staff notice headline. |
+| `message` | `string` | **Required** | Non-empty string | Internal memo or operational directive. |
+| `audienceType` | `string` | **Required** | Must be `"MERCHANT_STAFF"` | Restricts to dispatch/operational staff. |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Weekly Fleet Ops Review Meeting",
+  "message": "Operational briefing starts at 15:00 in Conference Room B. Please review KYC pending verification queue.",
+  "audienceType": "MERCHANT_STAFF"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Push notification sent successfully.",
+  "data": {
+    "id": "camp_staff_991826",
+    "title": "Weekly Fleet Ops Review Meeting",
+    "message": "Operational briefing starts at 15:00 in Conference Room B. Please review KYC pending verification queue.",
+    "audienceType": "MERCHANT_STAFF",
+    "audienceLabel": "staff",
+    "channel": "PUSH",
+    "status": "SENT",
+    "sentAt": "2026-03-01T10:45:00.000Z",
+    "createdAt": "2026-03-01T10:45:00.000Z",
+    "totalRecipients": 30,
+    "sent": 30,
+    "failed": 0,
+    "deliveryMode": "PUSH"
+  }
+}
+```
+
+---
+
+## 2. Schedule Notification for Later
+
+`POST /v1/merchant/notification/schedule`
+
+Schedules a marketing campaign or operational alert for automatic dispatch at a future timestamp.
+
+### Request Body Specification
+
+| Field | Type | Required | Validation Rules | Description |
+|---|---|---|---|---|
+| `title` | `string` | **Required** | Non-empty string | Headline. |
+| `message` | `string` | **Required** | Non-empty string | Body text. |
+| `audienceType` | `string` | **Required** | `"ALL_USERS"`, `"RIDERS"`, `"DRIVERS"`, `"MERCHANT_STAFF"` | Recipient audience. |
+| `scheduledAt` | `string` | **Required** | Valid future ISO date string | Execution timestamp (must be strictly greater than current time). |
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Early Morning Airport Reminder",
+  "message": "Beat the morning traffic! Pre-book your airport cab for tomorrow morning and enjoy on-time pickup guarantee.",
+  "audienceType": "RIDERS",
+  "scheduledAt": "2026-03-05T20:00:00.000Z"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Notification scheduled successfully.",
+  "data": {
+    "id": "camp_sched_771920",
+    "title": "Early Morning Airport Reminder",
+    "message": "Beat the morning traffic! Pre-book your airport cab for tomorrow morning and enjoy on-time pickup guarantee.",
+    "audienceType": "RIDERS",
+    "audienceLabel": "riders",
+    "channel": "PUSH",
+    "status": "SCHEDULED",
+    "scheduledAt": "2026-03-05T20:00:00.000Z",
+    "sentAt": null,
+    "createdAt": "2026-03-01T10:50:00.000Z"
+  }
+}
+```
+
+---
+
+## 3. Get All Notifications List
+
+`GET /v1/merchant/notification/all`
+
+Retrieves a paginated ledger of historical and scheduled push notification campaigns.
+
+### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `number` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `number` | Optional | `10` | Min: `1`, Max: `100` | Number of campaigns per page. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive filter matching `title` or `message`. |
+| `audienceType` | `string` | Optional | None | `ALL_USERS`, `MERCHANT_STAFF`, `RIDERS`, `DRIVERS` | Filters by targeted cohort. |
+| `status` | `string` | Optional | None | `DRAFT`, `SCHEDULED`, `PROCESSING`, `SENT`, `FAILED`, `CANCELLED` | Filters campaign lifecycle status. |
+| `dateFrom` | `string` | Optional | None | `YYYY-MM-DD` or ISO string | Campaigns created on or after this timestamp. |
+| `dateTo` | `string` | Optional | None | `YYYY-MM-DD` or ISO string | Campaigns created on or before this timestamp. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Notifications fetched successfully.",
+  "data": {
+    "items": [
+      {
+        "id": "camp_sched_771920",
+        "title": "Early Morning Airport Reminder",
+        "message": "Beat the morning traffic! Pre-book your airport cab for tomorrow morning and enjoy on-time pickup guarantee.",
+        "audienceType": "RIDERS",
+        "audienceLabel": "riders",
+        "channel": "PUSH",
+        "status": "SCHEDULED",
+        "scheduledAt": "2026-03-05T20:00:00.000Z",
+        "sentAt": null,
+        "createdAt": "2026-03-01T10:50:00.000Z"
+      },
+      {
+        "id": "camp_all_991823",
+        "title": "Severe Weather Advisory - Service Alert",
+        "message": "Heavy monsoon rains reported across Delhi NCR. Expect minor travel delays.",
+        "audienceType": "ALL_USERS",
+        "audienceLabel": "all",
+        "channel": "PUSH",
+        "status": "SENT",
+        "scheduledAt": null,
+        "sentAt": "2026-03-01T10:30:00.000Z",
+        "createdAt": "2026-03-01T10:30:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 10,
+      "total": 24,
+      "totalPages": 3
+    }
+  }
+}
+```
+
+---
+
+## 4. Update Scheduled Notification
+
+`PATCH /v1/merchant/notification/update/:id`
+
+Modifies content, audience targeting, or dispatch time of a scheduled campaign.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Campaign UUID. |
+
+### Business Logic
+
+1. Verifies notification belongs to `merchantId`.
+2. Validates campaign status is strictly `SCHEDULED`. Sent or processing notifications cannot be altered.
+3. If `scheduledAt` is provided, ensures it is a valid future timestamp.
+
+#### Request Body Preview
+
+```json
+{
+  "title": "Early Morning Airport Reminder (Updated)",
+  "message": "Pre-book your morning ride tonight and get flat 10% cashback.",
+  "scheduledAt": "2026-03-05T21:00:00.000Z"
+}
+```
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Notification updated successfully.",
+  "data": {
+    "id": "camp_sched_771920",
+    "title": "Early Morning Airport Reminder (Updated)",
+    "message": "Pre-book your morning ride tonight and get flat 10% cashback.",
+    "audienceType": "RIDERS",
+    "audienceLabel": "riders",
+    "channel": "PUSH",
+    "status": "SCHEDULED",
+    "scheduledAt": "2026-03-05T21:00:00.000Z",
+    "sentAt": null,
+    "createdAt": "2026-03-01T10:50:00.000Z"
+  }
+}
+```
+
+---
+
+## 5. Delete Scheduled Notification
+
+`DELETE /v1/merchant/notification/delete/:id`
+
+Cancels and deletes an unexecuted scheduled notification campaign.
+
+### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | **Required** | Campaign UUID. |
+
+### Business Logic
+
+1. Verifies notification exists and belongs to active `merchantId`.
+2. Confirms status is strictly `SCHEDULED`. If already sent or processing, deletion is blocked with `400 Bad Request`.
+3. Permanently deletes record from `adminNotificationCampaign`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Scheduled notification deleted."
+}
+```

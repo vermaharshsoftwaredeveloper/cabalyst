@@ -1,0 +1,521 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Reports" />
+
+# Merchant Operational Reports & Business Intelligence
+
+The **Merchant Reports Module** provides comprehensive, multi-dimensional analytics and operational ledgers across revenue, trip fulfillment, promotional campaigns, referral conversions, driver performance, and booking cancellations. All reports feature strict tenant data isolation, date range filtering, search capabilities, and tabular data export up to 10,000 records.
+
+---
+
+## Architectural Gates & RBAC Protection
+
+All routes under `/v1/merchant/reports` are protected by enterprise security middlewares:
+- `authMiddleware`: Validates merchant JWT bearer authorization header and extracts `req.user`.
+- `requireActiveAccount()`: Verifies tenant account is active and in good standing.
+- `requireMerchantAdmin(['MERCHANT_OWNER', 'MERCHANT_ADMIN', 'MERCHANT_STAFF'])`: Restricts access to authorized operational staff.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantWebAccess()`: Verifies SaaS subscription tier permits access to the Web Portal.
+- `requireMerchantOperation('REPORTS', 'read')`: Validates reporting read permissions for the calling staff member.
+
+---
+
+## 1. Operational Reports APIs
+
+### 1.1 Revenue Report
+
+`GET /v1/merchant/reports/revenue`
+
+Calculates tenant gross revenue, estimated commission deductions, SaaS subscription invoice totals, platform fees, month-over-month growth rate, and weekly day-by-day revenue trends.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Format / Constraints | Description |
+|---|---|---|---|---|---|
+| `startDate` | `string` | Optional | Current month start (`YYYY-MM-01`) | ISO Date (`YYYY-MM-DD`) | Lower bound filter for completed booking revenue window. |
+| `endDate` | `string` | Optional | Current date | ISO Date (`YYYY-MM-DD`) | Upper bound filter for completed booking revenue window. |
+
+#### Business Logic
+- Scopes lookup strictly to `merchantId` and `status: 'COMPLETED'`.
+- Sums `finalFare` (falling back to `fare`) across completed rides within the selected date window.
+- Calculates month-over-month `revenueGrowth` percentage by comparing current revenue against the previous month's completed booking total.
+- Determines platform `commission` by querying active `adminCommissionRule.commissionPercent` (falls back to 20% default).
+- Aggregates `subscriptions` revenue from `MerchantBillingInvoice` records where `type = 'SUBSCRIPTION'` and `status = 'PAID'`.
+- Computes `platformFee` from the sum of `taxAmount` across completed bookings.
+- Aggregates Monday-to-Sunday `weeklyTrend` array representing daily gross revenue for the current calendar week.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Revenue report fetched successfully",
+  "data": {
+    "metrics": {
+      "totalRevenue": 248500,
+      "commission": 49700,
+      "subscriptions": 12500,
+      "platformFee": 14910,
+      "revenueGrowth": 22
+    },
+    "weeklyTrend": [
+      { "day": "Mon", "revenue": 31200 },
+      { "day": "Tue", "revenue": 34500 },
+      { "day": "Wed", "revenue": 32800 },
+      { "day": "Thu", "revenue": 38400 },
+      { "day": "Fri", "revenue": 45200 },
+      { "day": "Sat", "revenue": 39800 },
+      { "day": "Sun", "revenue": 26600 }
+    ]
+  }
+}
+```
+
+---
+
+### 1.2 Trips Report by Service Type
+
+`GET /v1/merchant/reports/trips`
+
+Delivers aggregated trip fulfillment metrics categorized by service mode: Local (`NORMAL`), Outstation (`OUTSTATION`), Airport (`AIRPORT`), Rental (`RENTAL`), and Parcel (`PARCEL`).
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `startDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Lower bound creation timestamp filter. |
+| `endDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Upper bound creation timestamp filter. |
+| `search` | `string` | Optional | None | `local`, `outstation`, `airport`, `rental`, `parcel` | Matches booking service type label to isolate a single category. |
+
+#### Business Logic
+- Scopes bookings strictly to `merchantId` within the date range.
+- Categorizes all bookings across 5 predefined service channels:
+  - `NORMAL`: Local city trips.
+  - `OUTSTATION`: Inter-city and multi-day long distance trips.
+  - `AIRPORT`: Dedicated airport terminal drop-offs and pickups.
+  - `RENTAL`: Hourly package-based rentals.
+  - `PARCEL`: Point-to-point courier and parcel deliveries.
+- For each category, computes:
+  - `total`: Total rides booked.
+  - `completed`: Successfully finished rides with `status: 'COMPLETED'`.
+  - `cancelled`: Terminated rides with `status: 'CANCELED'`.
+  - `revenue`: Sum of `finalFare` or `fare` for completed rides.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Trips report fetched successfully",
+  "data": [
+    {
+      "type": "Local",
+      "total": 1420,
+      "completed": 1310,
+      "cancelled": 110,
+      "revenue": 393000
+    },
+    {
+      "type": "Outstation",
+      "total": 210,
+      "completed": 198,
+      "cancelled": 12,
+      "revenue": 594000
+    },
+    {
+      "type": "Airport",
+      "total": 340,
+      "completed": 322,
+      "cancelled": 18,
+      "revenue": 273700
+    },
+    {
+      "type": "Rental",
+      "total": 145,
+      "completed": 138,
+      "cancelled": 7,
+      "revenue": 248400
+    },
+    {
+      "type": "Parcel",
+      "total": 92,
+      "completed": 88,
+      "cancelled": 4,
+      "revenue": 35200
+    }
+  ]
+}
+```
+
+---
+
+### 1.3 Promocodes Performance Report
+
+`GET /v1/merchant/reports/promocodes`
+
+Provides a paginated performance ledger of discount codes, tracking redemptions, total discounts surrendered, campaign status, and expiration limits.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Records per page. |
+| `startDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Lower bound creation timestamp. |
+| `endDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Upper bound creation timestamp. |
+| `status` | `string` | Optional | `ALL` | `ACTIVE`, `INACTIVE`, `ALL` | Filters promo code enabled status (`isEnabled`). |
+| `discountType` | `string` | Optional | `ALL` | `FIXED`, `PERCENTAGE`, `ALL` | Filters discount valuation model. |
+| `cityId` | `string` | Optional | `ALL` | Target City UUID | Restricts report to geo-specific promotions. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive match against promo `code`, `title`, or discount type. |
+
+#### Business Logic
+- Queries `PromoCode` records belonging strictly to `merchantId`.
+- Eagerly evaluates the `usages` relation, filtering usages within the specified `startDate` and `endDate` window.
+- Calculates:
+  - `used`: Count of completed booking usages.
+  - `discountGiven`: Cumulative sum of `discountAmount` deducted across all redemptions.
+  - `status`: Maps `isEnabled: true` to `ACTIVE` and `false` to `INACTIVE`.
+- Orders records descending by `createdAt`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Promocode report fetched successfully",
+  "data": {
+    "promocodes": [
+      {
+        "code": "FESTIVE50",
+        "title": "Festive Season 50% Off",
+        "used": 482,
+        "discountGiven": 36150,
+        "status": "ACTIVE",
+        "expiryDate": "2026-12-31T23:59:59.000Z"
+      },
+      {
+        "code": "AIRPORT100",
+        "title": "Flat 100 Off Airport Rides",
+        "used": 215,
+        "discountGiven": 21500,
+        "status": "ACTIVE",
+        "expiryDate": "2026-06-30T23:59:59.000Z"
+      },
+      {
+        "code": "EXPIRED10",
+        "title": "Summer Campaign 10% Off",
+        "used": 94,
+        "discountGiven": 4230,
+        "status": "INACTIVE",
+        "expiryDate": "2025-08-31T23:59:59.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 3,
+      "page": 1,
+      "limit": 10,
+      "pages": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.4 Referrals Conversion Report
+
+`GET /v1/merchant/reports/referrals`
+
+Summarizes the organization's viral loop and word-of-mouth referral conversions, tracking bonus reward distributions and conversion efficiency.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `startDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Lower bound creation timestamp filter. |
+| `endDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Upper bound creation timestamp filter. |
+| `rewardStatus` | `string` | Optional | `ALL` | `PENDING`, `CREDITED`, `CANCELLED`, `EXPIRED`, `ALL` | Filter referral reward lifecycle state. |
+| `referralType` | `string` | Optional | `ALL` | `RIDER`, `DRIVER`, `ALL` | Target referral channel filter. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive match on referral code, type, or reward status. |
+
+#### Business Logic
+- Scopes referrals strictly to `merchantId`.
+- Evaluates total registered referrals vs successful conversions where `rewardStatus = 'CREDITED'`.
+- Calculates conversion rate: `(creditedReferrals / totalReferrals) * 100`.
+- Queries tenant `RewardSetting.coinsPerRupee` (defaults to 100 coins = ₹1).
+- Sums `referrerBonusCoins` + `refereeBonusCoins` across credited entries and divides by coins-per-rupee to calculate actual currency `bonusPaid`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Referrals report fetched successfully",
+  "data": {
+    "totalReferrals": 340,
+    "bonusPaid": 5100,
+    "conversionRate": 75
+  }
+}
+```
+
+---
+
+### 1.5 Drivers Performance Report
+
+`GET /v1/merchant/reports/drivers`
+
+Provides an operational productivity ledger for all fleet drivers, tracking total rides assigned, completion vs cancellation rates, gross revenue generated, and commission debited.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `10` | Min: `1`, Max: `100` | Drivers per page. |
+| `startDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Lower bound booking creation window. |
+| `endDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Upper bound booking creation window. |
+| `status` | `string` | Optional | `ALL` | `ONLINE`, `OFFLINE`, `BLOCKED`, `ALL` | Filter by current driver operational status. |
+| `cityId` | `string` | Optional | `ALL` | City UUID | Restrict to drivers registered in a specific city. |
+| `gender` | `string` | Optional | `ALL` | `MALE`, `FEMALE`, `OTHER`, `ALL` | Filter by driver gender. |
+| `isAvailable` | `string` | Optional | `ALL` | `true`, `false`, `ALL` | Filter by active dispatch availability flag. |
+| `onboardingStatus` | `string` | Optional | `ALL` | `PENDING`, `VERIFIED`, `REJECTED`, `ALL` | Filter by KYC compliance onboarding status. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive match on driver first name, last name, driver display ID, or assigned vehicle plate number. |
+
+#### Business Logic
+- Scopes driver profiles strictly to `user.merchantId` and `user.isDeleted = false`.
+- Aggregates assigned rides within the specified `startDate` and `endDate` window:
+  - `totalRides`: Total dispatch bookings received.
+  - `completedRides`: Rides reaching `status: 'COMPLETED'`.
+  - `cancelledRides`: Rides reaching `status: 'CANCELED'`.
+  - `grossEarnings`: Sum of `finalFare` (or `fare`) across completed rides.
+  - `commission`: Negative value representing the platform fee debited based on driver's custom `commissionRate` (or 20% default).
+- Resolves runtime status:
+  - If `isBlockedByAdmin = true` → `BLOCKED`.
+  - Else if `isOnline = true` → `ONLINE`.
+  - Else → `OFFLINE`.
+- Orders results ascending by `firstName`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Drivers report fetched successfully",
+  "data": {
+    "drivers": [
+      {
+        "driverId": "DRV-100201",
+        "name": "Rajesh Kumar",
+        "totalRides": 284,
+        "completedRides": 272,
+        "cancelledRides": 12,
+        "grossEarnings": 68400,
+        "commission": -13680,
+        "status": "ONLINE"
+      },
+      {
+        "driverId": "DRV-100202",
+        "name": "Suresh Verma",
+        "totalRides": 195,
+        "completedRides": 182,
+        "cancelledRides": 13,
+        "grossEarnings": 45500,
+        "commission": -9100,
+        "status": "OFFLINE"
+      },
+      {
+        "driverId": "DRV-100203",
+        "name": "Vikram Singh",
+        "totalRides": 52,
+        "completedRides": 44,
+        "cancelledRides": 8,
+        "grossEarnings": 12600,
+        "commission": -2520,
+        "status": "BLOCKED"
+      }
+    ],
+    "pagination": {
+      "total": 3,
+      "page": 1,
+      "limit": 10,
+      "pages": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.6 Cancelled Rides Ledger Report
+
+`GET /v1/merchant/reports/cancelled`
+
+Audit log of all prematurely terminated and rejected bookings, capturing driver and passenger identities, cancellation attribution, and customer reason codes.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Format | Description |
+|---|---|---|---|---|---|
+| `page` | `integer` | Optional | `1` | Min: `1` | Pagination page number. |
+| `limit` | `integer` | Optional | `20` | Min: `1`, Max: `100` | Records per page. |
+| `startDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Lower bound cancellation timestamp filter (`cancelledAt`). |
+| `endDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Upper bound cancellation timestamp filter (`cancelledAt`). |
+| `cancelledBy` | `string` | Optional | `ALL` | `PASSENGER`, `DRIVER`, `ALL` | Attribution filter determining who initiated cancellation. |
+| `bookingType` | `string` | Optional | `ALL` | `NORMAL`, `OUTSTATION`, `AIRPORT`, `RENTAL`, `PARCEL`, `ALL` | Filter by ride service category. |
+| `vehicleCategoryId` | `string` | Optional | `ALL` | Vehicle Category UUID | Filter by vehicle type (e.g. Sedan, SUV, Auto). |
+| `paymentMethod` | `string` | Optional | `ALL` | `CASH`, `WALLET`, `CARD`, `UPI`, `ALL` | Filter by intended payment method. |
+| `tripSource` | `string` | Optional | `ALL` | `USER_APP`, `MERCHANT_DISPATCH`, `STREET_HAIL`, `ALL` | Filter by booking origination channel. |
+| `search` | `string` | Optional | None | Free text string | Case-insensitive match on booking ID, display ID, cancellation reason, pickup address, driver name, or passenger name. |
+
+#### Business Logic
+- Queries `Booking` table where `merchantId` matches caller, `status = 'CANCELED'`, and `canceledBy != 'NOT_CANCELED'`.
+- Eagerly loads `driver` and `passenger` user profiles to format full names.
+- Returns formatted record containing:
+  - `bookingId`: Prefers human-readable `displayId` (e.g. `BK-91823`) with fallback to UUID.
+  - `driver`: Driver full name or `'N/A'` if cancelled before dispatch assignment.
+  - `passenger`: Passenger full name or `'N/A'`.
+  - `cancelledBy`: Entity that cancelled (`PASSENGER` or `DRIVER`).
+  - `reason`: Customer or driver cancellation reason text.
+  - `cancelledAt`: Timestamp when ride was cancelled.
+  - `bookingType`: Service classification (`NORMAL`, `OUTSTATION`, `AIRPORT`, `RENTAL`, `PARCEL`).
+- Orders entries descending by `cancelledAt`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Cancelled rides report fetched successfully",
+  "data": {
+    "cancellations": [
+      {
+        "bookingId": "BK-10492",
+        "driver": "Rajesh Kumar",
+        "passenger": "Neha Sharma",
+        "cancelledBy": "PASSENGER",
+        "reason": "Driver arrived at incorrect pickup location",
+        "cancelledAt": "2026-03-21T11:45:00.000Z",
+        "bookingType": "NORMAL"
+      },
+      {
+        "bookingId": "BK-10488",
+        "driver": "Suresh Verma",
+        "passenger": "Karan Malhotra",
+        "cancelledBy": "DRIVER",
+        "reason": "Flat tire / vehicle mechanical fault",
+        "cancelledAt": "2026-03-21T09:12:00.000Z",
+        "bookingType": "AIRPORT"
+      },
+      {
+        "bookingId": "BK-10472",
+        "driver": "N/A",
+        "passenger": "Ananya Roy",
+        "cancelledBy": "PASSENGER",
+        "reason": "Expected wait time was too high",
+        "cancelledAt": "2026-03-20T19:30:00.000Z",
+        "bookingType": "OUTSTATION"
+      }
+    ],
+    "pagination": {
+      "total": 3,
+      "page": 1,
+      "limit": 20,
+      "pages": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.7 Export Report Data
+
+`GET /v1/merchant/reports/export`
+
+Exports up to 10,000 records for any reporting tab (`revenue`, `trips`, `promocodes`, `referrals`, `drivers`, `cancelled`) formatted for client-side Excel / CSV generation.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Allowed Values / Constraints | Description |
+|---|---|---|---|---|---|
+| `tab` | `string` | **Required** | None | `revenue`, `trips`, `promocodes`, `referrals`, `drivers`, `cancelled` | Selects target operational dataset to export. |
+| `startDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Lower bound timestamp filter. |
+| `endDate` | `string` | Optional | None | ISO Date (`YYYY-MM-DD`) | Upper bound timestamp filter. |
+| `status` | `string` | Optional | `ALL` | Depends on tab | Tab-specific status filter (e.g. `ONLINE`, `ACTIVE`). |
+| `cancelledBy` | `string` | Optional | `ALL` | `PASSENGER`, `DRIVER`, `ALL` | Applicable when `tab=cancelled`. |
+| `bookingType` | `string` | Optional | `ALL` | `NORMAL`, `OUTSTATION`, `AIRPORT`, `RENTAL`, `PARCEL`, `ALL` | Applicable when `tab=cancelled` or `tab=trips`. |
+| `search` | `string` | Optional | None | Free text string | Tab-specific search filter. |
+
+#### Business Logic
+- Validates the `tab` parameter against the whitelist (`revenue`, `trips`, `promocodes`, `referrals`, `drivers`, `cancelled`). If invalid, returns `400 Bad Request` (`"Invalid tab. Use: revenue, trips, promocodes, referrals, drivers, cancelled"`).
+- Automatically overrides `limit` to `10000` to extract high-volume datasets in a single batch.
+- Executes corresponding reporting helper under caller's tenant boundary isolation.
+- Returns data array formatted for client-side spreadsheet generation.
+
+#### Response Preview (`200 OK`) — Export for `tab=drivers`
+
+```json
+{
+  "status": true,
+  "message": "Export data for \"drivers\" report fetched successfully",
+  "data": {
+    "drivers": [
+      {
+        "driverId": "DRV-100201",
+        "name": "Rajesh Kumar",
+        "totalRides": 284,
+        "completedRides": 272,
+        "cancelledRides": 12,
+        "grossEarnings": 68400,
+        "commission": -13680,
+        "status": "ONLINE"
+      },
+      {
+        "driverId": "DRV-100202",
+        "name": "Suresh Verma",
+        "totalRides": 195,
+        "completedRides": 182,
+        "cancelledRides": 13,
+        "grossEarnings": 45500,
+        "commission": -9100,
+        "status": "OFFLINE"
+      }
+    ],
+    "pagination": {
+      "total": 2,
+      "page": 1,
+      "limit": 10000,
+      "pages": 1
+    }
+  }
+}
+```
+
+#### Response Preview (`200 OK`) — Export for `tab=cancelled`
+
+```json
+{
+  "status": true,
+  "message": "Export data for \"cancelled\" report fetched successfully",
+  "data": {
+    "cancellations": [
+      {
+        "bookingId": "BK-10492",
+        "driver": "Rajesh Kumar",
+        "passenger": "Neha Sharma",
+        "cancelledBy": "PASSENGER",
+        "reason": "Driver arrived at incorrect pickup location",
+        "cancelledAt": "2026-03-21T11:45:00.000Z",
+        "bookingType": "NORMAL"
+      }
+    ],
+    "pagination": {
+      "total": 1,
+      "page": 1,
+      "limit": 10000,
+      "pages": 1
+    }
+  }
+}
+```

@@ -1,0 +1,279 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Content & CMS" />
+
+# Passenger Content, Legal CMS & Support Enquiries
+
+The **Passenger Content & Support Module** provides access to published legal and compliance pages (Privacy Policy, Terms of Service, Refund Policy), corporate customer support contacts, frequently asked questions (FAQs), and in-app customer support enquiry ticketing.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All content and enquiry endpoints under `/v1/content`, `/v1/enquiry`, and `/v1/cms/tenant-cms` are secured by enterprise middlewares:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.user`.
+- `requireActiveAccount()`: Verifies passenger account is in good standing.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary scoping.
+- `requireMerchantAppAccess()`: Validates mobile application passenger entitlements.
+
+---
+
+## 1. Legal Pages & Information Content APIs
+
+### 1.1 List Published Legal & Info Pages
+
+`GET /v1/content/pages`
+
+Retrieves a catalog of active, published compliance and informational pages configured by the merchant.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Scopes lookup to `merchantId` and `isPublished = true`.
+- Orders pages descending by `updatedAt`.
+- Returns page summary rows (`id`, `title`, `slug`, `updatedAt`).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Content pages fetched successfully",
+  "data": {
+    "rows": [
+      {
+        "id": "page_privacy_01",
+        "title": "Privacy Policy",
+        "slug": "privacy-policy",
+        "updatedAt": "2026-03-01T10:00:00.000Z"
+      },
+      {
+        "id": "page_terms_02",
+        "title": "Terms & Conditions",
+        "slug": "terms-and-conditions",
+        "updatedAt": "2026-03-01T10:00:00.000Z"
+      },
+      {
+        "id": "page_refund_03",
+        "title": "Cancellation & Refund Policy",
+        "slug": "refund-policy",
+        "updatedAt": "2026-03-01T10:00:00.000Z"
+      }
+    ],
+    "summary": {
+      "totalRows": 3,
+      "page": 1,
+      "limit": 20,
+      "totalPages": 1
+    }
+  }
+}
+```
+
+---
+
+### 1.2 Get Content Page by Slug
+
+`GET /v1/content/pages/:slug`
+
+Fetches the complete rich-text HTML or markdown body for an individual compliance page.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `slug` | `string` | **Required** | URL slug (e.g. `privacy-policy`, `terms-and-conditions`, `refund-policy`). |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Content page fetched successfully",
+  "data": {
+    "id": "page_privacy_01",
+    "merchantId": "mer_491823aabbcc",
+    "title": "Privacy Policy",
+    "slug": "privacy-policy",
+    "content": "<h1>Privacy Policy</h1><p>MetroFleet Mobility Pvt Ltd is committed to protecting your personal data...</p>",
+    "isPublished": true,
+    "updatedAt": "2026-03-01T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 1.3 Get Merchant Customer Support Coordinates
+
+`GET /v1/content/support`
+
+Retrieves the tenant's official customer care telephone hotline, dedicated support email, headquarters address, branding logo, and active ride services entitled in their SaaS plan.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves tenant `MerchantSetting` row for calling passenger's `merchantId`.
+- Evaluates `MerchantFeatureAccess` to dynamically filter `availableServices` (e.g. `LOCAL_RIDE`, `RENTAL`, `OUTSTATION`, `AIRPORT`, `PARCEL`).
+- Returns public support contact details for passenger in-app help desks.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Merchant support details fetched successfully.",
+  "data": {
+    "merchantId": "mer_491823aabbcc",
+    "companyName": "MetroFleet Mobility Pvt Ltd",
+    "supportEmail": "support@metrofleet.com",
+    "supportNumber": "+91-9811002244",
+    "companyAddress": "Level 4, Metro Tower, MG Road, Gurugram, Haryana",
+    "companyPincode": "122002",
+    "companyIcon": "https://assets.metrofleet.com/branding/logo.png",
+    "availableServices": [
+      "LOCAL_RIDE",
+      "RENTAL",
+      "OUTSTATION",
+      "AIRPORT",
+      "PARCEL"
+    ]
+  }
+}
+```
+
+---
+
+## 2. Customer Support Enquiries & Help Tickets APIs
+
+### 2.1 Submit Support Enquiry Ticket
+
+`POST /v1/enquiry`
+
+Submits an in-app customer support inquiry or grievance to the merchant's dispatch and support operations desk.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "name": "Aditi Rao",
+  "number": "9876543210",
+  "email": "aditi.rao@example.com",
+  "message": "I was overcharged for waiting fees on ride BK-100492. Please review and adjust the refund."
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `name` | `string` | **Required** | Min: 1 char | Submitter contact name. |
+| `number` | `string` | **Required** | Min: 1 char | Submitter contact phone number. |
+| `message` | `string` | **Required** | Min: 1 char | Detailed description of the grievance or inquiry. |
+| `email` | `string` | Optional | Valid email format | Contact email address for ticket updates. |
+
+#### Business Logic
+- Resolves caller's `merchantId` and binds `userId = req.user.uid` if authenticated.
+- Validates fields via Zod schema (`createEnquirySchema`).
+- Creates new record in `MerchantEnquiry` table with status `PENDING`.
+- Emits real-time notification to the merchant administration dashboard.
+
+#### Response Preview (`201 Created`)
+
+```json
+{
+  "status": true,
+  "message": "Enquiry submitted successfully.",
+  "data": {
+    "id": "enq_991823aabb",
+    "merchantId": "mer_491823aabbcc",
+    "name": "Aditi Rao",
+    "number": "9876543210",
+    "email": "aditi.rao@example.com",
+    "message": "I was overcharged for waiting fees on ride BK-100492. Please review and adjust the refund.",
+    "createdAt": "2026-03-21T14:10:00.000Z"
+  }
+}
+```
+
+---
+
+### 2.2 List Customer Enquiries
+
+`GET /v1/enquiry`
+
+Retrieves previous support enquiries submitted by the authenticated passenger.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Enquiries fetched successfully",
+  "data": [
+    {
+      "id": "enq_991823aabb",
+      "name": "Aditi Rao",
+      "number": "9876543210",
+      "email": "aditi.rao@example.com",
+      "message": "I was overcharged for waiting fees on ride BK-100492. Please review and adjust the refund.",
+      "createdAt": "2026-03-21T14:10:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+## 3. Frequently Asked Questions (FAQs) APIs
+
+### 3.1 List Published FAQs
+
+`GET /v1/cms/tenant-cms/faqs`
+
+Returns the merchant's published knowledgebase FAQs grouped by category for passenger self-service resolution.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "FAQs fetched successfully",
+  "data": [
+    {
+      "category": "Bookings & Rides",
+      "items": [
+        {
+          "question": "How do I cancel my ride?",
+          "answer": "You can cancel your ride from the active trip tracking screen by tapping 'Cancel Ride'. Cancellation fees may apply if the driver has already arrived."
+        },
+        {
+          "question": "Where do I find the ride OTP?",
+          "answer": "Your 4-digit ride OTP is displayed at the top of your booking confirmation screen once a driver accepts your trip."
+        }
+      ]
+    },
+    {
+      "category": "Payments & Wallet",
+      "items": [
+        {
+          "question": "How do I add money to my wallet?",
+          "answer": "Go to Profile > Wallet > Add Money, choose your desired amount, and pay using UPI or Debit/Credit card."
+        }
+      ]
+    }
+  ]
+}
+```

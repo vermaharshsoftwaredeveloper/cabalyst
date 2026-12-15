@@ -1,0 +1,132 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Merchant/Dashboard" />
+
+# Merchant Dashboard
+
+## Purpose
+
+The **Merchant Dashboard** serves as the central operational control center for the merchant tenant (fleet owner / taxi operator). It presents real-time operational health metrics, fleet readiness, daily booking volume, month-to-date (MTD) revenue progress, pending driver document verifications, and active tenant modular features.
+
+## Scope
+
+- **High-Impact KPIs:** Real-time metrics for Total Passengers, Active Online Drivers, Today's Trips, and MTD Revenue with comparative percentage growth indicators.
+- **Weekly Operations Visualization:** 7-day (Monday to Sunday) dual-metric analysis displaying completed trip volume alongside gross revenue earned.
+- **Revenue Trend:** 7-day revenue velocity curve.
+- **Operational Action Triggers:** Real-time counters for pending driver onboarding verifications (`pendingDriverApprovals`) and advance scheduled bookings (`scheduledRides`).
+- **Tenant Modular Feature Map:** Detailed breakdown of platform services and feature configurations enabled for the merchant tenant.
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/merchant/dashboard/merchantDashboard.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/merchant/dashboard/merchantDashboard.routes.js)
+- **Controller:** [`src/api/v1/controller/merchant/dashboard/merchantDashboard.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/merchant/dashboard/merchantDashboard.controller.js)
+- **Helper:** [`src/api/v1/helper/merchant/dashboard/merchantDashboard.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/merchant/dashboard/merchantDashboard.helper.js)
+- **Driver Verification Helper:** [`src/api/v1/helper/merchant/manageDrivers/manageDriverDocument.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/merchant/manageDrivers/manageDriverDocument.helper.js)
+- **Security Middlewares:** `authMiddleware`, `requireActiveAccount`, `requireMerchantAdmin`, `resolveMerchantContext`, `requireMerchantWebAccess`
+
+## API Endpoints
+
+### 1. Get Merchant Dashboard Overview
+- **Method:** `GET`
+- **Path:** `/v1/merchant/dashboard/overview`
+- **Headers:** 
+  - `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+  - `x-merchant-id: <MERCHANT_ID>` (or derived from authenticated token)
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Merchant dashboard overview fetched successfully.",
+  "data": {
+    "totalUsers": {
+      "value": 1420,
+      "changeText": "+15% vs last month"
+    },
+    "activeDrivers": {
+      "value": 34,
+      "changeText": "+8% vs last month"
+    },
+    "todayTrips": {
+      "value": 186,
+      "changeText": "+22% vs yesterday"
+    },
+    "revenueMTD": {
+      "value": "₹45.2K",
+      "changeText": "+18% vs last month"
+    },
+    "weeklyTripsAndRevenue": {
+      "labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      "trips": [120, 150, 140, 190, 310, 290, 240],
+      "revenue": [1500, 2000, 1800, 2500, 4200, 3800, 3100]
+    },
+    "revenueTrend": {
+      "labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      "data": [5200, 6500, 5800, 7200, 9300, 10500, 8400]
+    },
+    "counts": {
+      "pendingDriverApprovals": 6,
+      "scheduledRides": 14
+    }
+  }
+}
+```
+
+### 2. Get Merchant Feature Capabilities
+- **Method:** `GET`
+- **Path:** `/v1/merchant/dashboard/features`
+- **Headers:** `Authorization: Bearer <MERCHANT_ACCESS_TOKEN>`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Merchant feature map fetched successfully.",
+  "data": {
+    "merchantId": "cm2merch001",
+    "code": "QC_CABS",
+    "name": "QuickCity Cabs",
+    "status": "ACTIVE",
+    "featureMap": {
+      "LOCAL_RIDE": {
+        "enabled": true,
+        "config": {}
+      },
+      "RENTAL": {
+        "enabled": true,
+        "config": {
+          "minHours": 2
+        }
+      },
+      "OUTSTATION": {
+        "enabled": true,
+        "config": {
+          "allowOneWay": true,
+          "allowRoundTrip": true
+        }
+      },
+      "PARCEL": {
+        "enabled": false,
+        "config": {}
+      },
+      "AIRPORT": {
+        "enabled": true,
+        "config": {}
+      }
+    }
+  }
+}
+```
+
+## UI Panel Representation
+
+- **Top KPI Cards Strip:**
+  - **Total Users Card:** Count of registered passengers with month-over-month growth tag.
+  - **Active Drivers Card:** Live online driver count currently available for dispatch.
+  - **Today's Trips Card:** Completed trip count today compared to yesterday's performance.
+  - **Revenue MTD Card:** Aggregated month-to-date earnings with monthly growth comparison.
+- **Weekly Operations Chart:** Bar/line graph plotting total completed rides against daily revenue from Monday through Sunday.
+- **Operational Action Badges:** 
+  - Direct alert pill for **Pending Driver Approvals** (navigates directly to Driver Verification queue).
+  - Quick badge for upcoming **Scheduled Rides**.
+- **Active Service Badges:** Displays enabled SaaS modules (Local, Rental, Outstation, Airport) matching tenant subscription capabilities.

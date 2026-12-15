@@ -1,0 +1,99 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/RBAC" />
+
+# RBAC (Role-Based Access Control)
+
+## Purpose
+
+The **RBAC** module regulates administrative access across the SaaS platform. It enforces the principle of least privilege by establishing granular permission matrices across all administrative modules and mapping them to internal staff users (e.g. Support Agents, Billing Managers, Fleet Coordinators, Super Admins).
+
+## Scope
+
+- **Permissions Catalog:** System-level registry of all protected modules and allowed operations (`read`, `create`, `update`, `delete`, `approve`, `reject`, `assign`, `export`).
+- **Role / Permission Groups:** Group permissions into cohesive roles (e.g. "Platform Auditor", "Tenant Manager", "Support Executive").
+- **Admin Staff Provisioning:** Onboard internal admin users, assign designations, set credentials, and link them to permission groups.
+- **Account State & Security:** Activate, deactivate, and track access states for all administrative team members.
+- **Effective Permission Computation:** Dynamically merge and resolve effective permissions derived from multiple assigned roles.
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/admin/rbac/rbac.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/rbac/rbac.routes.js)
+- **Controller:** [`src/api/v1/controller/admin/rbac/rbac.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/rbac/rbac.controller.js)
+- **Helper:** [`src/api/v1/helper/rbac/rbac.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/rbac/rbac.helper.js)
+- **Constants:** [`src/api/v1/constants/rbac.constant.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/constants/rbac.constant.js)
+
+## API Endpoints
+
+### 1. List Permission Groups / Roles
+- **Method:** `GET`
+- **Path:** `/v1/rbac/roles`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Roles fetched successfully",
+  "data": [
+    {
+      "id": "cm2role001",
+      "name": "Billing Manager",
+      "slug": "billing-manager",
+      "description": "Full control over invoices, payments, and plan pricing",
+      "isSystem": false,
+      "usersCount": 3,
+      "createdAt": "2026-08-01T00:00:00.000Z"
+    }
+  ]
+}
+```
+
+### 2. Create Permission Group (Role)
+- **Method:** `POST`
+- **Path:** `/v1/rbac/roles`
+- **Request Body:**
+```json
+{
+  "name": "Fleet Support Lead",
+  "slug": "fleet-support-lead",
+  "description": "Manage vehicle master categories and review merchant suggestions",
+  "permissions": [
+    {
+      "module": "VEHICLES",
+      "access": {
+        "read": true,
+        "create": true,
+        "update": true,
+        "delete": false,
+        "approve": true,
+        "reject": true
+      }
+    },
+    {
+      "module": "MERCHANTS",
+      "access": {
+        "read": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      }
+    }
+  ]
+}
+```
+
+### 3. Admin Staff Management
+- `GET /v1/rbac/users` — List administrative staff users with pagination and role filters.
+- `POST /v1/rbac/users` — Create new staff member with designation, phone, email, and assigned roles.
+- `GET /v1/rbac/users/:id` — Retrieve user profile and assigned access groups.
+- `PATCH /v1/rbac/users/:id` — Update staff profile or designation.
+- `PATCH /v1/rbac/users/:id/activate` / `PATCH /v1/rbac/users/:id/deactivate` — Suspend or activate staff account.
+- `PUT /v1/rbac/users/:id/access-groups` — Replace assigned roles for an admin user.
+- `GET /v1/rbac/users/:id/effective-permissions` — Inspect resolved permission set for current session.
+
+## UI Panel Representation
+
+- **Roles & Permissions Matrix Tab:** Visual table listing all system modules on Y-axis and operations (`Read`, `Write`, `Delete`, `Approve`, `Export`) as checkboxes on X-axis.
+- **Admin Staff Users Tab:** Directory showing Staff Name, Email, Phone, Designation, Assigned Role Chips, Status Switch, and Edit/Deactivate Actions.
+- **Create Staff Member Modal:** Form capturing personal details, phone verification, and multiple role picker.

@@ -1,0 +1,102 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/Billings" />
+
+# Billings
+
+## Purpose
+
+The **Billings** module handles SaaS subscription financials between the platform and merchant tenants. It provides real-time oversight of subscription collections, outstanding dues, invoice generation, automated payment statuses, and downloadable PDF receipts.
+
+## Scope
+
+- **Financial Analytics & Health:** Real-time metrics on gross subscription collections, pending payments, failed attempts, and active vs expired merchant subscriptions.
+- **Invoices Directory:** Searchable and filterable ledger of all SaaS billing invoices issued to tenants.
+- **Financial Compliance & Export:** Export full invoice ledgers to spreadsheet formats (CSV/Excel) for accounting reconciliation.
+- **Invoice PDF Generation:** Render and download branded invoices with broken-down taxes, platform service tiers, and billing periods.
+
+## Key Files
+
+- **Route:** [`src/api/v1/routes/admin/billings/adminBillings.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/billings/adminBillings.routes.js)
+- **Controller:** [`src/api/v1/controller/admin/billings/adminBillings.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/billings/adminBillings.controller.js)
+- **Helper:** [`src/api/v1/helper/admin/billings/adminBillings.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/billings/adminBillings.helper.js)
+- **PDF Engine:** [`src/api/v1/helper/common/pdf/saasInvoicePdf.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/common/pdf/saasInvoicePdf.helper.js)
+- **RBAC Enforcement:** [`src/api/v1/constants/rbac.constant.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/constants/rbac.constant.js) (`rbacModules.BILLINGS`)
+
+## API Endpoints
+
+### 1. Get Billings Overview
+- **Method:** `GET`
+- **Path:** `/v1/billings/overview`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+- **Query Parameters:** `startDate`, `endDate`, `planId`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Billings overview fetched successfully.",
+  "data": {
+    "totalRevenue": 145990.00,
+    "paidCount": 42,
+    "pendingCount": 5,
+    "failedCount": 1,
+    "activeMerchants": 38,
+    "expiredMerchants": 4
+  }
+}
+```
+
+### 2. Get Paginated Invoices List
+- **Method:** `GET`
+- **Path:** `/v1/billings/invoices`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+- **Query Parameters:** `page`, `limit`, `status` (`PAID`, `PENDING`, `FAILED`), `search`, `merchantId`, `planId`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Invoices fetched successfully.",
+  "data": {
+    "invoices": [
+      {
+        "id": "cm2inv001",
+        "invoiceNumber": "INV-2026-0089",
+        "merchant": {
+          "id": "cm2merch001",
+          "name": "QuickCity Cabs",
+          "email": "operations@quickcity.com"
+        },
+        "plan": {
+          "id": "cm2plan001",
+          "name": "Enterprise Suite"
+        },
+        "amount": 14999.00,
+        "currency": "INR",
+        "billingDate": "2026-09-01T00:00:00.000Z",
+        "dueDate": "2026-09-10T00:00:00.000Z",
+        "status": "PAID",
+        "paymentMethod": "RAZORPAY",
+        "paidAt": "2026-09-02T11:24:00.000Z"
+      }
+    ],
+    "pagination": {
+      "total": 48,
+      "page": 1,
+      "limit": 10,
+      "totalPages": 5
+    }
+  }
+}
+```
+
+### 3. Invoice Downloads & Reporting
+- `GET /v1/billings/invoices/:id/download` — Stream or generate direct PDF download of invoice.
+- `GET /v1/billings/export` — Stream CSV/Excel file of invoice records matching the applied filters.
+
+## UI Panel Representation
+
+- **Billings KPI Strip:** Total Revenue Collected, Paid Invoices Count, Pending Amount, and Active Subscribed Merchants.
+- **Invoices Data Table:** Invoice ID, Merchant Name & Code, Plan Badge, Amount with Currency, Issue Date, Due Date, Payment Status Tag (`PAID`, `PENDING`, `FAILED`), and Action Buttons (`Download PDF`, `View`).
+- **Date & Merchant Filters:** Date Range Picker, Plan Dropdown, Status Pills.

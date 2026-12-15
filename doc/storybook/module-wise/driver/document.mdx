@@ -1,0 +1,403 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/Driver/KYC & Identity Documents" />
+
+# Driver KYC & Statutory Identity Documents Management
+
+The **Driver KYC & Identity Documents Module** governs statutory driver credential verification, commercial driving licenses (DL), national identification cards (Aadhaar, PAN), police background checks, document review lifecycles (`PENDING`, `APPROVED`, `REJECTED`), and administrative audit trails.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+All driver identity document endpoints under `/v1/driverDocument` are protected by enterprise policies:
+- `authMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.userId` and `req.user`.
+- `requireActiveAccount()`: Verifies that the driver account has not been deactivated or permanently banned.
+- `requireAnyRole(['DRIVER'])`: Restricts endpoint access strictly to registered drivers.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant boundary isolation.
+- `requireMerchantAppAccess()`: Validates that the tenant's active SaaS subscription entitles mobile driver app access.
+
+---
+
+## 1. Driver Identity Compliance Catalog APIs
+
+### 1.1 Get Mandatory Driver KYC Document Configurations
+
+`GET /v1/driverDocument/configs`
+
+Retrieves the catalog of statutory personal identity documents mandated by the merchant tenant (Driving License Front/Back, Aadhaar Card, PAN Card, Police Clearance Certificate).
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Resolves calling driver's `merchantId` and `driverId`.
+- Fetches active document rule configuration records for target entity `DRIVER`.
+- Returns document metadata, validation flags (number requirement, front/back image flags, expiration date requirements).
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver document configurations fetched successfully.",
+  "data": [
+    {
+      "id": "cfg_drv_dl_01",
+      "documentConfigId": "cfg_drv_dl_01",
+      "name": "Commercial Driving License (DL)",
+      "key": "DRIVING_LICENSE",
+      "targetType": "DRIVER",
+      "isRequired": true,
+      "documentNumberRequired": true,
+      "frontImageRequired": true,
+      "backImageRequired": true,
+      "expiryRequired": true,
+      "expiryAlertBeforeDays": 30,
+      "isEditableByEntity": true,
+      "verificationType": "MANUAL",
+      "sortOrder": 1
+    },
+    {
+      "id": "cfg_drv_aadhaar_02",
+      "documentConfigId": "cfg_drv_aadhaar_02",
+      "name": "Aadhaar Card / National ID",
+      "key": "AADHAAR_CARD",
+      "targetType": "DRIVER",
+      "isRequired": true,
+      "documentNumberRequired": true,
+      "frontImageRequired": true,
+      "backImageRequired": true,
+      "expiryRequired": false,
+      "expiryAlertBeforeDays": null,
+      "isEditableByEntity": true,
+      "verificationType": "MANUAL",
+      "sortOrder": 2
+    },
+    {
+      "id": "cfg_drv_pan_03",
+      "documentConfigId": "cfg_drv_pan_03",
+      "name": "PAN Card (Tax Identification)",
+      "key": "PAN_CARD",
+      "targetType": "DRIVER",
+      "isRequired": true,
+      "documentNumberRequired": true,
+      "frontImageRequired": true,
+      "backImageRequired": false,
+      "expiryRequired": false,
+      "expiryAlertBeforeDays": null,
+      "isEditableByEntity": true,
+      "verificationType": "MANUAL",
+      "sortOrder": 3
+    }
+  ]
+}
+```
+
+---
+
+### 1.2 List Driver Submitted KYC Documents
+
+`GET /v1/driverDocument`
+
+Retrieves all statutory identity documents configured for the driver, detailing uploaded credentials, review statuses, and approval timestamps.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Scopes lookup to `merchantId` and authenticated `driverId`.
+- Evaluates compliance status for every document rule.
+- Returns list of document items with `canEdit` and `canResubmit` action flags.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver documents fetched successfully.",
+  "data": [
+    {
+      "documentId": "doc_dl_991823",
+      "documentConfigId": "cfg_drv_dl_01",
+      "ruleItemId": "cfg_drv_dl_01",
+      "name": "Commercial Driving License (DL)",
+      "key": "DRIVING_LICENSE",
+      "targetType": "DRIVER",
+      "isRequired": true,
+      "documentNumber": "DL-0420180012345",
+      "frontImageUrl": "https://assets.metrofleet.com/docs/dl_front.jpg",
+      "backImageUrl": "https://assets.metrofleet.com/docs/dl_back.jpg",
+      "expiryDate": "2032-08-14T00:00:00.000Z",
+      "status": "APPROVED",
+      "rejectionReason": null,
+      "reviewedBy": "usr_staff_admin_01",
+      "reviewedAt": "2026-03-21T12:00:00.000Z",
+      "isUploaded": true,
+      "isMissing": false,
+      "canEdit": false,
+      "canResubmit": false
+    },
+    {
+      "documentId": "doc_aadhaar_991824",
+      "documentConfigId": "cfg_drv_aadhaar_02",
+      "ruleItemId": "cfg_drv_aadhaar_02",
+      "name": "Aadhaar Card / National ID",
+      "key": "AADHAAR_CARD",
+      "targetType": "DRIVER",
+      "isRequired": true,
+      "documentNumber": "XXXX-XXXX-8812",
+      "frontImageUrl": "https://assets.metrofleet.com/docs/aadhaar_front.jpg",
+      "backImageUrl": "https://assets.metrofleet.com/docs/aadhaar_back.jpg",
+      "expiryDate": null,
+      "status": "APPROVED",
+      "rejectionReason": null,
+      "reviewedBy": "usr_staff_admin_01",
+      "reviewedAt": "2026-03-21T12:10:00.000Z",
+      "isUploaded": true,
+      "isMissing": false,
+      "canEdit": false,
+      "canResubmit": false
+    }
+  ]
+}
+```
+
+---
+
+### 1.3 Get Driver KYC Compliance Summary
+
+`GET /v1/driverDocument/summary`
+
+Delivers the aggregate compliance status of the driver's identity verification, tracking whether the driver is legally entitled to go online.
+
+#### Path & Query Parameters
+
+This endpoint requires no query parameters.
+
+#### Business Logic
+- Aggregates counts of required statutory documents.
+- Evaluates boolean `allRequiredApproved`: returns `true` only if all mandatory documents have been approved by back-office staff.
+- Returns list of `blockingDocuments` that are currently missing or rejected.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver document summary fetched successfully.",
+  "data": {
+    "overallStatus": "APPROVED",
+    "totalRequired": 3,
+    "uploadedRequired": 3,
+    "approvedRequired": 3,
+    "pendingRequired": 0,
+    "rejectedRequired": 0,
+    "missingRequired": 0,
+    "allRequiredUploaded": true,
+    "allRequiredApproved": true,
+    "blockingDocuments": []
+  }
+}
+```
+
+---
+
+## 2. Document Verification & Resubmission APIs
+
+### 2.1 Get Driver Document Details by ID
+
+`GET /v1/driverDocument/:documentId`
+
+Retrieves the complete record of an individual identity document along with its chronological administrative review logs.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `documentId` | `string` | **Required** | Unique driver identity document UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver documents fetched successfully.",
+  "data": {
+    "documentId": "doc_dl_991823",
+    "driverId": "usr_drv_881923aabbcc",
+    "merchantId": "mer_491823aabbcc",
+    "documentNumber": "DL-0420180012345",
+    "frontImageUrl": "https://assets.metrofleet.com/docs/dl_front.jpg",
+    "backImageUrl": "https://assets.metrofleet.com/docs/dl_back.jpg",
+    "expiryDate": "2032-08-14T00:00:00.000Z",
+    "status": "APPROVED",
+    "rejectionReason": null,
+    "reviewedBy": "usr_staff_admin_01",
+    "reviewedAt": "2026-03-21T12:00:00.000Z",
+    "logs": [
+      {
+        "id": "rev_log_002",
+        "oldStatus": "PENDING",
+        "newStatus": "APPROVED",
+        "actionBy": "usr_staff_admin_01",
+        "remarks": "License credentials verified via Sarathi Parivahan portal.",
+        "createdAt": "2026-03-21T12:00:00.000Z"
+      },
+      {
+        "id": "rev_log_001",
+        "oldStatus": null,
+        "newStatus": "PENDING",
+        "actionBy": "usr_drv_881923aabbcc",
+        "remarks": "Driver document submitted",
+        "createdAt": "2026-03-21T11:15:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+---
+
+### 2.2 Upload or Update Driver Identity Document
+
+`POST /v1/driverDocument/upsert`
+
+Uploads a new identity document or updates an existing pending/rejected document for administrative review.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "documentConfigId": "cfg_drv_dl_01",
+  "documentNumber": "DL-0420180012345",
+  "frontImageUrl": "https://assets.metrofleet.com/docs/dl_front.jpg",
+  "backImageUrl": "https://assets.metrofleet.com/docs/dl_back.jpg",
+  "expiryDate": "2032-08-14T00:00:00.000Z"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `documentConfigId` | `string` | **Required** | Config UUID | Target document configuration identifier. |
+| `documentNumber` | `string` | **Required** | Min: 1 char | Document identifier (e.g. Driving License number). |
+| `frontImageUrl` | `string` | **Required** | Valid HTTPS URL | Scanned front photo URL. |
+| `backImageUrl` | `string` | Optional | Valid HTTPS URL | Scanned back photo URL (mandatory if required by config). |
+| `expiryDate` | `string` | Optional | ISO Date string | Document validity expiration date (mandatory if required by config). |
+
+#### Business Logic
+- Validates document payload against merchant rule requirements (front image, back image, expiry date, document number).
+- Checks whether an approved document is currently locked against editing. If already approved, returns `400 Bad Request` (`"Approved document cannot be edited."`).
+- If an existing record is present, updates credentials and transitions `status: 'PENDING'`.
+- If new document, creates record in `MerchantDriverDocument` with `status: 'PENDING'`.
+- Automatically logs a status transition entry in `MerchantDriverDocumentReviewLog`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver document saved successfully.",
+  "data": {
+    "documentId": "doc_dl_991823",
+    "status": "PENDING"
+  }
+}
+```
+
+---
+
+### 2.3 Get Identity Document Review Logs
+
+`GET /v1/driverDocument/:documentId/logs`
+
+Retrieves the complete chronological review history for an individual identity document.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `documentId` | `string` | **Required** | Target driver identity document UUID. |
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver document logs fetched successfully.",
+  "data": [
+    {
+      "id": "rev_log_002",
+      "oldStatus": "PENDING",
+      "newStatus": "APPROVED",
+      "actionBy": "usr_staff_admin_01",
+      "remarks": "License credentials verified via Sarathi Parivahan portal.",
+      "createdAt": "2026-03-21T12:00:00.000Z"
+    },
+    {
+      "id": "rev_log_001",
+      "oldStatus": null,
+      "newStatus": "PENDING",
+      "actionBy": "usr_drv_881923aabbcc",
+      "remarks": "Driver document submitted",
+      "createdAt": "2026-03-21T11:15:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### 2.4 Resubmit Rejected Identity Document
+
+`POST /v1/driverDocument/:documentId/resubmit`
+
+Allows a driver to re-upload clear photographs or updated credentials for an identity document that was rejected during staff review.
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `documentId` | `string` | **Required** | Target rejected document UUID. |
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "documentNumber": "DL-0420180012345",
+  "frontImageUrl": "https://assets.metrofleet.com/docs/dl_front_clear.jpg",
+  "backImageUrl": "https://assets.metrofleet.com/docs/dl_back_clear.jpg",
+  "expiryDate": "2032-08-14T00:00:00.000Z"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Constraints | Description |
+|---|---|---|---|---|
+| `documentNumber` | `string` | **Required** | Min: 1 char | Corrected official identification number. |
+| `frontImageUrl` | `string` | **Required** | Valid HTTPS URL | Clear front photo URL. |
+| `backImageUrl` | `string` | Optional | Valid HTTPS URL | Clear back photo URL. |
+| `expiryDate` | `string` | Optional | ISO Date string | Corrected expiration date. |
+
+#### Business Logic
+- Validates that the document's current status is strictly `REJECTED`. If not rejected, returns `400 Bad Request` (`"Document is not eligible for resubmission."`).
+- Updates document credentials and resets status back to `PENDING`.
+- Clears previous `rejectionReason` and logs a resubmission entry in review logs.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Driver document resubmitted successfully.",
+  "data": {
+    "documentId": "doc_dl_991823",
+    "status": "PENDING"
+  }
+}
+```

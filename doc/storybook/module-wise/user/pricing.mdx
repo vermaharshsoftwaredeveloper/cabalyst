@@ -1,0 +1,235 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Project/Module Wise/User/Pricing & Vehicles" />
+
+# Passenger Pricing Lookup & Vehicle Categories
+
+The **Pricing Lookup & Vehicle Categories Module** delivers dynamic rate card calculations, route-based fare estimations, vehicle fleet classification (Sedan, Mini, SUV, Auto, Bike), and real-time nearest driver ETAs based on the merchant tenant's active pricing configuration.
+
+---
+
+## Architectural Gates & Security Middlewares
+
+Endpoints under `/v1/pricingLookup` and `/v1/vehicle` are protected by enterprise middlewares:
+- `firebaseAuthMiddleware`: Validates caller JWT or Firebase Bearer Token and extracts `req.user`.
+- `resolveMerchantContext({ requireContext: true })`: Resolves and sets `req.merchantId` to enforce strict tenant scoping.
+- `requireMerchantAppAccess()`: Validates mobile application passenger entitlements.
+- `requireMerchantFeature('LOCAL_RIDE')`: Ensures the tenant has unlocked local taxi service capabilities in their SaaS subscription.
+
+---
+
+## 1. Dynamic Pricing Lookup APIs
+
+### 1.1 Get Applicable Pricing Rule
+
+`GET /v1/pricingLookup/applicable`
+
+Evaluates the merchant's hierarchical pricing rules (Country → State → City → Service Type → Vehicle Category) to return active base fares, per-km rates, per-minute charges, and waiting fees.
+
+#### Query Parameters
+
+| Parameter | Type | Required | Default | Format | Description |
+|---|---|---|---|---|---|
+| `countryId` | `string` | Optional | None | Country UUID | Target country identifier. |
+| `stateId` | `string` | Optional | None | State UUID | Target state identifier. |
+| `cityId` | `string` | Optional | None | City UUID | Target city identifier for hyper-local pricing. |
+| `serviceTypeId` | `string` | Optional | None | Service UUID | Service classification (e.g. Local, Rental, Outstation). |
+| `vehicleCategoryId` | `string` | Optional | None | Category UUID | Fleet category (e.g. Sedan, SUV, Auto). |
+
+#### Business Logic
+- Scopes search to caller's `merchantId`.
+- Resolves the most specific matching `PricingRule` record (city-level rules override state-level, which override national rules).
+- Returns the complete rule configuration including base fares, distance tiers, night surcharges, and advance escrow rules.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Applicable pricing fetched successfully",
+  "data": {
+    "pricingRule": {
+      "id": "rule_delhi_sedan_01",
+      "merchantId": "mer_491823aabbcc",
+      "serviceTypeId": "srv_local_01",
+      "vehicleCategoryId": "cat_sedan_01",
+      "cityId": "city_delhi_01",
+      "pricingConfig": {
+        "baseFare": 100.00,
+        "baseDistanceKm": 3.0,
+        "perKmRate": 14.00,
+        "perMinuteRate": 2.00,
+        "waitingFeePerMin": 2.50,
+        "nightSurcharge": {
+          "enabled": true,
+          "multiplier": 1.25,
+          "startHour": 23,
+          "endHour": 5
+        }
+      }
+    }
+  }
+}
+```
+
+---
+
+## 2. Vehicle Fleet & Fare Estimation APIs
+
+### 2.1 Discover Available Cabs & Category ETAs
+
+`POST /v1/vehicle/available-cab`
+
+Calculates driving distance and travel duration via Google Maps, evaluates active pricing rules for every fleet category, and retrieves the closest online driver's ETA in minutes.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "pickupLat": 28.5355,
+  "pickupLng": 77.3910,
+  "dropLat": 28.6139,
+  "dropLng": 77.2090,
+  "serviceType": "RIDE",
+  "bookingType": "NORMAL"
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `pickupLat` | `number` | **Required** | None | Valid latitude | Passenger origin latitude coordinate. |
+| `pickupLng` | `number` | **Required** | None | Valid longitude | Passenger origin longitude coordinate. |
+| `dropLat` | `number` | **Required** | None | Valid latitude | Passenger destination latitude coordinate. |
+| `dropLng` | `number` | **Required** | None | Valid longitude | Passenger destination longitude coordinate. |
+| `stateId` | `string` | Optional | None | State UUID | Optional state override for tax and rule lookup. |
+| `serviceType` | `string` | Optional | `RIDE` | String | Transportation service type. |
+| `bookingType` | `string` | Optional | `NORMAL` | `NORMAL` | Trip classification. |
+
+#### Business Logic
+- Automatically reverse-geocodes pickup coordinates to resolve operating state and city.
+- Computes real-world driving distance and duration using Google Distance Matrix API.
+- Eager-loads all active vehicle categories configured for this tenant.
+- Calculates estimated fare for each category using applicable merchant pricing rules.
+- Scans online driver locations to compute real-time ETA for the closest available vehicle in each category.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Available cab fetched successfully",
+  "data": [
+    {
+      "vehicleCategoryId": "cat_sedan_01",
+      "categoryName": "Sedan",
+      "superType": "CAR",
+      "icon": "https://assets.metrofleet.com/icons/sedan.png",
+      "seatCapacity": 4,
+      "etaMinutes": 4,
+      "estimatedFare": 370.00,
+      "estimatedDistanceKm": 18.5,
+      "estimatedDurationMin": 35
+    },
+    {
+      "vehicleCategoryId": "cat_mini_02",
+      "categoryName": "Mini",
+      "superType": "CAR",
+      "icon": "https://assets.metrofleet.com/icons/mini.png",
+      "seatCapacity": 4,
+      "etaMinutes": 6,
+      "estimatedFare": 290.00,
+      "estimatedDistanceKm": 18.5,
+      "estimatedDurationMin": 35
+    },
+    {
+      "vehicleCategoryId": "cat_auto_03",
+      "categoryName": "Auto Rickshaw",
+      "superType": "AUTO",
+      "icon": "https://assets.metrofleet.com/icons/auto.png",
+      "seatCapacity": 3,
+      "etaMinutes": 3,
+      "estimatedFare": 185.00,
+      "estimatedDistanceKm": 18.5,
+      "estimatedDurationMin": 42
+    }
+  ]
+}
+```
+
+---
+
+### 2.2 Category Fare Estimate & Cost Breakdown
+
+`POST /v1/vehicle/fare-estimate`
+
+Generates an itemized cost breakdown (base fare, distance charges, travel time fare, promo discounts, driver tip, total price) for a selected vehicle category.
+
+#### Request Body (`application/json`)
+
+```json
+{
+  "pickupLat": 28.5355,
+  "pickupLng": 77.3910,
+  "dropLat": 28.6139,
+  "dropLng": 77.2090,
+  "vehicleCategoryId": "cat_sedan_01",
+  "serviceType": "RIDE",
+  "bookingType": "NORMAL",
+  "promoDiscount": 50.00,
+  "tipAmount": 20.00
+}
+```
+
+#### Field Specifications
+
+| Field | Type | Required | Default | Constraints | Description |
+|---|---|---|---|---|---|
+| `pickupLat` | `number` | **Required** | None | Number | Pickup GPS latitude. |
+| `pickupLng` | `number` | **Required** | None | Number | Pickup GPS longitude. |
+| `dropLat` | `number` | **Required** | None | Number | Drop-off GPS latitude. |
+| `dropLng` | `number` | **Required** | None | Number | Drop-off GPS longitude. |
+| `vehicleCategoryId` | `string` | **Required** | None | Category UUID | Target vehicle category identifier. |
+| `promoDiscount` | `number` | Optional | `0` | Non-negative | Pre-calculated promo discount deduction. |
+| `tipAmount` | `number` | Optional | `0` | Non-negative | Voluntary driver tip amount. |
+
+#### Business Logic
+- Queries `VehicleCategoryMaster` by `vehicleCategoryId`. Returns `404 Not Found` if missing or inactive.
+- Resolves applicable pricing rule for the pickup jurisdiction.
+- Calculates:
+  - `baseFare`: Initial fixed trip charge covering minimum distance.
+  - `distanceFare`: Billed mileage over the baseline threshold (`(distance - baseDistance) * perKmRate`).
+  - `timeFare`: Travel time billing (`durationMinutes * perMinuteRate`).
+  - `totalFare`: `baseFare + distanceFare + timeFare - promoDiscount + tipAmount`.
+- Formats response via `fareEstimateResponseFormatter`.
+
+#### Response Preview (`200 OK`)
+
+```json
+{
+  "status": true,
+  "message": "Fare estimated successfully",
+  "data": {
+    "serviceType": "RIDE",
+    "bookingType": "NORMAL",
+    "vehicleCategory": {
+      "id": "cat_sedan_01",
+      "name": "Sedan",
+      "icon": "https://assets.metrofleet.com/icons/sedan.png",
+      "seatCapacity": 4,
+      "superType": "CAR"
+    },
+    "distanceKm": 18.5,
+    "durationMin": 35,
+    "fareBreakdown": {
+      "baseFare": 100.00,
+      "distanceFare": 217.00,
+      "timeFare": 70.00,
+      "promoDiscount": 50.00,
+      "tipAmount": 20.00,
+      "totalFare": 357.00
+    }
+  }
+}
+```

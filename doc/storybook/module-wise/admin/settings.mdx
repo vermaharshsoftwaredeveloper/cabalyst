@@ -1,0 +1,92 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Project/Module Wise/Admin/Settings" />
+
+# Settings
+
+## Purpose
+
+The **Settings** module provides central governance over global SaaS configurations, third-party API credentials, platform feature flags (e.g. Maintenance Mode, automated merchant approvals), and the Super Admin's personal profile preferences.
+
+## Scope
+
+- **Platform Feature Flags:** Toggle and bulk-update system flags across groups (`SECURITY`, `BILLING`, `PLATFORM`, `COMMUNICATION`).
+- **Global Configuration Registry:** Key-value configuration engine with change history audit.
+- **Admin Profile & Credentials:** Manage administrative user details, email preferences, and password updates.
+- **Access Delegation:** Control which administrative roles can inspect or modify specific configuration keys.
+
+## Key Files
+
+- **Routes:**
+  - [`src/api/v1/routes/admin/setting/platformSetting.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/setting/platformSetting.routes.js)
+  - [`src/api/v1/routes/admin/setting/adminSetting.routes.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/routes/admin/setting/adminSetting.routes.js)
+- **Controllers:**
+  - [`src/api/v1/controller/admin/setting/platformSetting.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/setting/platformSetting.controller.js)
+  - [`src/api/v1/controller/admin/setting/adminSetting.controller.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/controller/admin/setting/adminSetting.controller.js)
+- **Helpers:**
+  - [`src/api/v1/helper/admin/setting/platformSetting.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/setting/platformSetting.helper.js)
+  - [`src/api/v1/helper/admin/setting/adminSetting.helper.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/helper/admin/setting/adminSetting.helper.js)
+- **RBAC Module:** [`src/api/v1/constants/rbac.constant.js`](file:///home/nis/nis_project/rideswift_saas_backend/src/api/v1/constants/rbac.constant.js) (`rbacModules.SETTINGS`)
+
+## API Endpoints
+
+### 1. List Platform Settings
+- **Method:** `GET`
+- **Path:** `/v1/setting/all`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Platform settings fetched successfully",
+  "data": [
+    {
+      "id": "cm2set001",
+      "key": "MAINTENANCE_MODE",
+      "group": "PLATFORM",
+      "value": false,
+      "description": "Puts platform in read-only maintenance mode",
+      "isActive": true
+    },
+    {
+      "id": "cm2set002",
+      "key": "AUTO_APPROVE_MERCHANTS",
+      "group": "MERCHANTS",
+      "value": true,
+      "description": "Automatically activate merchant accounts upon email verification",
+      "isActive": true
+    }
+  ]
+}
+```
+
+### 2. Toggle Specific Feature Setting
+- **Method:** `PATCH`
+- **Path:** `/v1/setting/features/:key/toggle`
+- **Headers:** `Authorization: Bearer <ADMIN_ACCESS_TOKEN>`
+
+#### Response Payload Preview (`200 OK`):
+```json
+{
+  "status": true,
+  "message": "Platform setting toggled successfully",
+  "data": {
+    "key": "MAINTENANCE_MODE",
+    "isActive": true,
+    "updatedAt": "2026-09-18T12:00:00.000Z"
+  }
+}
+```
+
+### 3. Additional Settings Endpoints
+- `PATCH /v1/setting/features/bulk` — Batch update multiple settings and configuration values simultaneously.
+- `GET /v1/setting/history` — Audit trail showing past adjustments, actor IDs, and old vs new values.
+- `GET /v1/admin-settings` — Retrieve Super Admin personal settings, notification preferences, and account metadata.
+- `PATCH /v1/admin-settings` — Update administrative profile credentials and security preferences.
+
+## UI Panel Representation
+
+- **Global Feature Toggles Tab:** Switch controls for Maintenance Mode, Merchant Self-Registration, Multi-Currency Support, and Debug Logging.
+- **Platform Configuration Tab:** Key-value editor for System Support Email, Terms & Privacy URLs, and SMS/Maps API service thresholds.
+- **Admin Profile Tab:** Personal Information form (Name, Email, Phone), Security Password Update, and 2-Factor Authentication toggle.

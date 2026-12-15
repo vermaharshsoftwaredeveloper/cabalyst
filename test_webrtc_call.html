@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebRTC In-App Audio Call Tester - Cabalyst</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Socket.IO Client CDN -->
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <style>
+        .pulse-ring {
+            box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+            animation: pulse 1.6s infinite cubic-bezier(0.66, 0, 0, 1);
+        }
+        @keyframes pulse {
+            to { box-shadow: 0 0 0 24px rgba(34, 197, 94, 0); }
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-4 md:p-8 font-sans">
+    <div class="max-w-4xl mx-auto space-y-6">
+        
+        <!-- Header -->
+        <header class="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-slate-700 gap-2">
+            <div>
+                <h1 class="text-2xl font-bold text-white flex items-center gap-2">
+                    <span class="text-emerald-400">📞</span> WebRTC In-App Voice Call Tester
+                </h1>
+                <p class="text-xs text-slate-400 mt-1">
+                    Live P2P Audio Calling, Ringing & Firebase Recording Archival for Cabalyst Ride-Hailing
+                </p>
+            </div>
+            <div id="connectionStatusBadge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-950 text-rose-300 border border-rose-800 self-start md:self-auto">
+                <span class="w-2 h-2 rounded-full bg-rose-500"></span> Disconnected
+            </div>
+        </header>
+
+        <!-- Instructions Banner -->
+        <div class="bg-indigo-950/60 border border-indigo-800/80 rounded-xl p-4 text-xs text-indigo-200 space-y-1">
+            <p class="font-semibold text-indigo-100">💡 Dual-Client Testing Guide:</p>
+            <p>1. Open this page in <strong>two browser tabs</strong> side-by-side.</p>
+            <p>2. Set Tab 1 as <strong class="text-emerald-300">Passenger</strong> and Tab 2 as <strong class="text-sky-300">Driver</strong>.</p>
+            <p>3. Provide both JWT tokens, the mandatory <code>x-merchant-id</code>, and the same active <code>bookingId</code>.</p>
+            <p>4. Click <strong>Connect Socket</strong> on both. Tab 1 clicks <strong>"Call Driver"</strong> → Tab 2 will ring!</p>
+        </div>
+
+        <!-- Configuration Card -->
+        <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-6 shadow-xl space-y-4">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">1. Client Configuration & Authentication</h2>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- Role Selection -->
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Testing Role</label>
+                    <div class="flex gap-4">
+                        <label class="flex items-center gap-2 text-sm cursor-pointer">
+                            <input type="radio" name="clientRole" value="PASSENGER" checked class="text-emerald-500 focus:ring-emerald-500" onchange="handleRoleChange()">
+                            <span>Passenger (Caller)</span>
+                        </label>
+                        <label class="flex items-center gap-2 text-sm cursor-pointer">
+                            <input type="radio" name="clientRole" value="DRIVER" class="text-sky-500 focus:ring-sky-500" onchange="handleRoleChange()">
+                            <span>Driver (Recipient)</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Server Base URL -->
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Backend Server URL</label>
+                    <input type="text" id="serverUrl" value="http://localhost:8000" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500">
+                </div>
+
+                <!-- Merchant ID (Mandatory) -->
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">
+                        Merchant ID (<span class="text-rose-400 font-mono">x-merchant-id</span>) <span class="text-rose-400">*required</span>
+                    </label>
+                    <input type="text" id="merchantId" placeholder="e.g. b0149ffa-553f-4f23-aa39-3e56838b6101" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500">
+                </div>
+
+                <!-- Active Booking ID -->
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Active Booking ID <span class="text-rose-400">*required</span></label>
+                    <input type="text" id="bookingId" placeholder="e.g. OUTSTATION_1795154756834_67ca1839" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500">
+                </div>
+            </div>
+
+            <!-- JWT Token -->
+            <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">JWT Bearer Token <span class="text-rose-400">*required</span></label>
+                <textarea id="jwtToken" rows="2" placeholder="Paste your App JWT token or Firebase ID token here..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"></textarea>
+            </div>
+
+            <!-- Connect Button -->
+            <div class="flex items-center gap-3">
+                <button id="btnConnect" onclick="toggleSocketConnection()" class="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs tracking-wide transition shadow-lg flex items-center gap-2">
+                    <span>🔌 Connect Socket</span>
+                </button>
+                <button id="btnFetchIce" onclick="fetchIceServers()" class="px-4 py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-medium transition">
+                    Test GET /v1/webrtc/ice-servers
+                </button>
+            </div>
+        </div>
+
+        <!-- Call Actions Card -->
+        <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-6 shadow-xl space-y-4">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">2. In-App Audio Call Controls</h2>
+
+            <!-- Call Trigger Box -->
+            <div class="flex flex-wrap items-center gap-4">
+                <button id="btnInitiateCall" onclick="initiateCall()" disabled class="px-6 py-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 text-white font-bold text-sm tracking-wide transition shadow-lg flex items-center gap-2">
+                    <span>📞 Call Other Party</span>
+                </button>
+
+                <button id="btnHangUp" onclick="hangUpCall()" disabled class="px-6 py-3 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:hover:bg-rose-600 text-white font-bold text-sm tracking-wide transition shadow-lg flex items-center gap-2">
+                    <span>🛑 Hang Up</span>
+                </button>
+
+                <button id="btnToggleMute" onclick="toggleMute()" disabled class="px-4 py-3 rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-slate-200 text-xs font-medium transition">
+                    🎤 <span id="muteLabel">Mute Mic</span>
+                </button>
+
+                <div id="callTimerBox" class="hidden items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-emerald-400 text-sm font-bold">
+                    <span>⏱️</span> <span id="callTimer">00:00</span>
+                </div>
+            </div>
+
+            <!-- Audio Elements -->
+            <audio id="remoteAudio" autoplay class="hidden"></audio>
+
+            <!-- Active Call Banner -->
+            <div id="activeCallBanner" class="hidden p-4 rounded-xl border flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div id="callPulseIndicator" class="w-4 h-4 rounded-full bg-emerald-500"></div>
+                    <div>
+                        <div id="callStatusText" class="font-bold text-sm text-white">Call Active</div>
+                        <div id="callSessionLabel" class="text-xs font-mono text-slate-400">Session ID: -</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Incoming Call Modal -->
+        <div id="incomingCallModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div class="bg-slate-800 border border-slate-700 rounded-2xl p-6 max-w-sm w-full text-center space-y-6 shadow-2xl pulse-ring">
+                <div class="w-20 h-20 mx-auto rounded-full bg-emerald-500/20 border-2 border-emerald-500 flex items-center justify-center text-3xl animate-bounce">
+                    📞
+                </div>
+                <div>
+                    <h3 class="text-lg font-bold text-white">Incoming In-App Voice Call</h3>
+                    <p id="incomingCallerName" class="text-sm text-emerald-400 mt-1 font-semibold">Caller Name</p>
+                    <p id="incomingBookingDisplay" class="text-xs text-slate-400 font-mono mt-0.5">Booking ID</p>
+                </div>
+                <div class="flex justify-center gap-4">
+                    <button onclick="acceptIncomingCall()" class="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg flex items-center gap-2">
+                        <span>✅ Accept</span>
+                    </button>
+                    <button onclick="rejectIncomingCall()" class="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg flex items-center gap-2">
+                        <span>❌ Decline</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Recording & Archival Result -->
+        <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-6 shadow-xl space-y-4">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">3. Firebase Storage Recording & History</h2>
+                <button onclick="fetchBookingCallsHistory()" class="text-xs text-emerald-400 hover:underline">
+                    🔄 Refresh Call History
+                </button>
+            </div>
+
+            <!-- Upload Status Banner -->
+            <div id="recordingUploadStatus" class="p-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-400">
+                Recording status: <em>Idle. After a call ends, client audio is automatically archived to Firebase Storage.</em>
+            </div>
+
+            <!-- Audio Playback Player -->
+            <div id="audioPlaybackBox" class="hidden space-y-2">
+                <label class="block text-xs font-medium text-emerald-300">Play Uploaded Recording (from Firebase Storage URL):</label>
+                <audio id="recordingPlayer" controls class="w-full"></audio>
+                <a id="recordingDownloadLink" href="#" target="_blank" class="text-xs text-emerald-400 hover:underline inline-block font-mono">Open Direct Storage URL</a>
+            </div>
+
+            <!-- Call History List -->
+            <div id="callHistoryContainer" class="space-y-2 pt-2">
+                <!-- Dynamically populated -->
+            </div>
+        </div>
+
+        <!-- Realtime Live Event Logs -->
+        <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-6 shadow-xl space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">4. Live Socket.IO Signaling Event Log</h2>
+                <button onclick="clearEventLogs()" class="text-xs text-slate-400 hover:text-white">Clear</button>
+            </div>
+            <div id="eventLogConsole" class="bg-slate-950 border border-slate-800 rounded-lg p-3 font-mono text-xs text-slate-300 h-64 overflow-y-auto space-y-1">
+                <div class="text-slate-500">// Event logs will appear here in real-time...</div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Application Script -->
+    <script>
+        let socket = null;
+        let peerConnection = null;
+        let localStream = null;
+        let mediaRecorder = null;
+        let recordedChunks = [];
+        let currentCallSessionId = null;
+        let incomingSessionData = null;
+        let callTimerInterval = null;
+        let callSeconds = 0;
+        let isMuted = false;
+        let audioContext = null;
+        let ringtoneOscillator = null;
+
+        // Auto-load inputs from localStorage
+        window.addEventListener('DOMContentLoaded', () => {
+            const defaultOrigin = (window.location.origin && window.location.origin.startsWith('http')) ? window.location.origin : 'http://localhost:8000';
+            document.getElementById('serverUrl').value = localStorage.getItem('rs_serverUrl') || defaultOrigin;
+            if (localStorage.getItem('rs_merchantId')) document.getElementById('merchantId').value = localStorage.getItem('rs_merchantId');
+            if (localStorage.getItem('rs_bookingId')) document.getElementById('bookingId').value = localStorage.getItem('rs_bookingId');
+            const savedRole = localStorage.getItem('rs_clientRole');
+            if (savedRole) {
+                const radio = document.querySelector(`input[name="clientRole"][value="${savedRole}"]`);
+                if (radio) radio.checked = true;
+            }
+            const tokenKey = getSelectedRole() === 'DRIVER' ? 'rs_driver_token' : 'rs_passenger_token';
+            if (localStorage.getItem(tokenKey)) document.getElementById('jwtToken').value = localStorage.getItem(tokenKey);
+            handleRoleChange();
+        });
+
+        function getSelectedRole() {
+            return document.querySelector('input[name="clientRole"]:checked').value;
+        }
+
+        function handleRoleChange() {
+            const role = getSelectedRole();
+            const btnCall = document.getElementById('btnInitiateCall');
+            if (role === 'DRIVER') {
+                btnCall.title = "Drivers receive incoming calls. Passengers initiate calls.";
+            } else {
+                btnCall.title = "";
+            }
+            const tokenKey = role === 'DRIVER' ? 'rs_driver_token' : 'rs_passenger_token';
+            if (localStorage.getItem(tokenKey)) {
+                document.getElementById('jwtToken').value = localStorage.getItem(tokenKey);
+            }
+            localStorage.setItem('rs_clientRole', role);
+        }
+
+        function logEvent(type, message, data = null) {
+            const consoleBox = document.getElementById('eventLogConsole');
+            const row = document.createElement('div');
+            const time = new Date().toLocaleTimeString();
+            let color = 'text-slate-300';
+            if (type === 'IN') color = 'text-sky-400';
+            if (type === 'OUT') color = 'text-emerald-400';
+            if (type === 'ERR') color = 'text-rose-400';
+            if (type === 'SYS') color = 'text-amber-400';
+
+            const payloadStr = data ? ` | ${JSON.stringify(data)}` : '';
+            row.innerHTML = `<span class="text-slate-600">[${time}]</span> <span class="${color} font-bold">[${type}]</span> ${message}${payloadStr ? `<span class="text-slate-500">${payloadStr}</span>` : ''}`;
+            consoleBox.appendChild(row);
+            consoleBox.scrollTop = consoleBox.scrollHeight;
+        }
+
+        function clearEventLogs() {
+            document.getElementById('eventLogConsole').innerHTML = '<div class="text-slate-500">// Logs cleared.</div>';
+        }
+
+        function saveConfig() {
+            localStorage.setItem('rs_serverUrl', document.getElementById('serverUrl').value.trim());
+            localStorage.setItem('rs_merchantId', document.getElementById('merchantId').value.trim());
+            localStorage.setItem('rs_bookingId', document.getElementById('bookingId').value.trim());
+            const role = getSelectedRole();
+            const tokenKey = role === 'DRIVER' ? 'rs_driver_token' : 'rs_passenger_token';
+            localStorage.setItem(tokenKey, document.getElementById('jwtToken').value.trim());
+        }
+
+        // Web Audio synthesized ringtone
+        function startRingtone() {
+            try {
+                if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                if (ringtoneOscillator) return;
+                ringtoneOscillator = audioContext.createOscillator();
+                const gain = audioContext.createGain();
+                ringtoneOscillator.type = 'sine';
+                ringtoneOscillator.frequency.setValueAtTime(440, audioContext.currentTime); // A4 tone
+                gain.gain.setValueAtTime(0.1, audioContext.currentTime);
+                ringtoneOscillator.connect(gain);
+                gain.connect(audioContext.destination);
+                ringtoneOscillator.start();
+            } catch (e) {
+                console.warn('AudioContext ringtone failed:', e);
+            }
+        }
+
+        function stopRingtone() {
+            if (ringtoneOscillator) {
+                try { ringtoneOscillator.stop(); ringtoneOscillator.disconnect(); } catch (e) {}
+                ringtoneOscillator = null;
+            }
+        }
+
+        // =========================================================
+        // SOCKET.IO CONNECTION
+        // =========================================================
+        function toggleSocketConnection() {
+            if (socket && socket.connected) {
+                socket.disconnect();
+                updateConnectionStatus(false);
+                return;
+            }
+
+            saveConfig();
+            const serverUrl = document.getElementById('serverUrl').value.trim() || 'http://localhost:8000';
+            const token = document.getElementById('jwtToken').value.trim();
+            const merchantId = document.getElementById('merchantId').value.trim();
+
+            if (!token) {
+                alert('Please enter a valid JWT token.');
+                return;
+            }
+
+            logEvent('SYS', `Connecting to Socket.IO at ${serverUrl}...`);
+
+            socket = io(serverUrl, {
+                auth: { token, merchantId },
+                extraHeaders: {
+                    Authorization: `Bearer ${token}`,
+                    'x-merchant-id': merchantId,
+                },
+                transports: ['websocket', 'polling'],
+            });
+
+            socket.on('connect', () => {
+                logEvent('SYS', `Socket connected! SocketId=${socket.id}`);
+                updateConnectionStatus(true);
+            });
+
+            socket.on('socket.ready', (data) => {
+                logEvent('IN', 'socket.ready', data);
+                updateConnectionStatus(true, data);
+            });
+
+            socket.on('connect_error', (err) => {
+                logEvent('ERR', `Connection Error: ${err.message}`);
+                updateConnectionStatus(false);
+            });
+
+            socket.on('disconnect', (reason) => {
+                logEvent('SYS', `Socket disconnected: ${reason}`);
+                updateConnectionStatus(false);
+                cleanupCallState();
+            });
+
+            // WEBRTC SIGNALING LISTENERS
+            socket.on('call:incoming', handleIncomingCall);
+            socket.on('call:ringing', handleRemoteRinging);
+            socket.on('call:accept', handleCallAccepted);
+            socket.on('call:reject', handleCallRejected);
+            socket.on('call:end', handleRemoteCallEnd);
+            socket.on('call:timeout', handleCallTimeout);
+            socket.on('call:webrtc:offer', handleRemoteOffer);
+            socket.on('call:webrtc:answer', handleRemoteAnswer);
+            socket.on('call:webrtc:ice-candidate', handleRemoteCandidate);
+        }
+
+        function updateConnectionStatus(connected, data = null) {
+            const badge = document.getElementById('connectionStatusBadge');
+            const btnConnect = document.getElementById('btnConnect');
+            const btnCall = document.getElementById('btnInitiateCall');
+
+            if (connected) {
+                const role = data?.userRole || getSelectedRole();
+                badge.className = "inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800";
+                badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Connected: ${role}`;
+                btnConnect.innerHTML = '🔌 Disconnect';
+                btnConnect.className = 'px-5 py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold text-xs tracking-wide transition';
+                btnCall.disabled = false;
+            } else {
+                badge.className = "inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-950 text-rose-300 border border-rose-800";
+                badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span> Disconnected`;
+                btnConnect.innerHTML = '🔌 Connect Socket';
+                btnConnect.className = 'px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs tracking-wide transition shadow-lg';
+                btnCall.disabled = true;
+            }
+        }
+
+        // =========================================================
+        // WEBRTC CALLING LOGIC
+        // =========================================================
+        async function fetchIceServers() {
+            saveConfig();
+            const serverUrl = document.getElementById('serverUrl').value.trim();
+            const token = document.getElementById('jwtToken').value.trim();
+            const merchantId = document.getElementById('merchantId').value.trim();
+
+            if (!merchantId) {
+                alert('x-merchant-id is required to fetch ICE servers.');
+                return null;
+            }
+
+            try {
+                const res = await fetch(`${serverUrl}/v1/webrtc/ice-servers`, {
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        'x-merchant-id': merchantId,
+                    },
+                });
+                const data = await res.json();
+                logEvent('SYS', 'Fetched ICE Servers', data);
+                if (data.status && data.items?.iceServers) {
+                    return data.items.iceServers;
+                }
+            } catch (err) {
+                logEvent('ERR', `fetchIceServers failed: ${err.message}`);
+            }
+            return [{ urls: 'stun:stun.l.google.com:19302' }];
+        }
+
+        async function initializePeerConnection() {
+            const iceServers = await fetchIceServers();
+            peerConnection = new RTCPeerConnection({ iceServers });
+
+            // Forward ICE candidates to backend
+            peerConnection.onicecandidate = (event) => {
+                if (event.candidate && currentCallSessionId) {
+                    logEvent('OUT', 'call:webrtc:ice-candidate', { candidate: event.candidate.candidate });
+                    socket.emit('call:webrtc:ice-candidate', {
+                        callSessionId: currentCallSessionId,
+                        candidate: event.candidate,
+                    });
+                }
+            };
+
+            // Play remote audio stream
+            peerConnection.ontrack = (event) => {
+                logEvent('SYS', 'Remote audio track received!');
+                const remoteAudio = document.getElementById('remoteAudio');
+                remoteAudio.srcObject = event.streams[0];
+            };
+
+            // Get local microphone stream
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                localStream.getTracks().forEach((track) => peerConnection.addTrack(track, localStream));
+
+                // Initialize client audio recorder
+                startLocalRecording(localStream);
+            } catch (micErr) {
+                logEvent('ERR', `Microphone access denied: ${micErr.message}`);
+                alert('Please allow microphone permissions to test WebRTC audio.');
+                throw micErr;
+            }
+        }
+
+        // Client Audio Recorder (MediaRecorder -> Blob)
+        function startLocalRecording(stream) {
+            recordedChunks = [];
+            try {
+                const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
+                mediaRecorder = new MediaRecorder(stream, { mimeType });
+                mediaRecorder.ondataavailable = (e) => {
+                    if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+                };
+                mediaRecorder.start(1000);
+                logEvent('SYS', `Local audio recording started (MIME: ${mimeType})`);
+            } catch (e) {
+                console.warn('MediaRecorder error:', e);
+            }
+        }
+
+        function stopLocalRecording() {
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+                logEvent('SYS', `Recording stopped. Total audio chunks captured: ${recordedChunks.length}`);
+            }
+        }
+
+        // 1. INITIATE CALL (Passenger -> Driver)
+        async function initiateCall() {
+            const bookingId = document.getElementById('bookingId').value.trim();
+            if (!bookingId) {
+                alert('Please enter a bookingId.');
+                return;
+            }
+
+            logEvent('OUT', `call:initiate for bookingId=${bookingId}`);
+            setCallUIState('RINGING', 'Calling other party...');
+
+            socket.emit('call:initiate', { bookingId }, (res) => {
+                logEvent('IN', 'call:initiate ACK', res);
+                if (!res.ok) {
+                    alert(`Call initiation failed: ${res.message}`);
+                    cleanupCallState();
+                    return;
+                }
+                currentCallSessionId = res.callSessionId;
+                document.getElementById('callSessionLabel').innerText = `Session ID: ${currentCallSessionId}`;
+            });
+        }
+
+        // 2. INCOMING CALL (Driver receives)
+        function handleIncomingCall(data) {
+            logEvent('IN', 'call:incoming', data);
+            incomingSessionData = data;
+            currentCallSessionId = data.callSessionId;
+
+            document.getElementById('incomingCallerName').innerText = `${data.caller?.name || 'Passenger'} (${data.caller?.role || ''})`;
+            document.getElementById('incomingBookingDisplay').innerText = `Booking: ${data.bookingId}`;
+            document.getElementById('incomingCallModal').classList.remove('hidden');
+
+            startRingtone();
+
+            // Notify server that ringtone is playing
+            socket.emit('call:ringing', { callSessionId: currentCallSessionId });
+        }
+
+        // 3. REMOTE RINGING CONFIRMATION
+        function handleRemoteRinging(data) {
+            logEvent('IN', 'call:ringing', data);
+            setCallUIState('RINGING', 'Ringing recipient device...');
+        }
+
+        // 4. ACCEPT INCOMING CALL (Driver clicks Accept)
+        async function acceptIncomingCall() {
+            stopRingtone();
+            document.getElementById('incomingCallModal').classList.add('hidden');
+
+            logEvent('OUT', `call:accept for ${currentCallSessionId}`);
+            setCallUIState('CONNECTING', 'Connecting audio stream...');
+
+            await initializePeerConnection();
+
+            socket.emit('call:accept', { callSessionId: currentCallSessionId }, (res) => {
+                logEvent('IN', 'call:accept ACK', res);
+                if (res.ok) {
+                    setCallUIState('CONNECTED', 'Call Connected');
+                    startCallTimer();
+                }
+            });
+        }
+
+        // 5. CALL ACCEPTED (Passenger notified)
+        async function handleCallAccepted(data) {
+            logEvent('IN', 'call:accept', data);
+            setCallUIState('CONNECTED', 'Call Connected');
+            startCallTimer();
+
+            await initializePeerConnection();
+
+            // Caller creates SDP Offer
+            const offer = await peerConnection.createOffer();
+            await peerConnection.setLocalDescription(offer);
+            logEvent('OUT', 'call:webrtc:offer');
+            socket.emit('call:webrtc:offer', {
+                callSessionId: currentCallSessionId,
+                sdp: offer.sdp,
+            });
+        }
+
+        // 6. SDP OFFER RECEIVED (Driver sets remote description & sends answer)
+        async function handleRemoteOffer(data) {
+            logEvent('IN', 'call:webrtc:offer');
+            await peerConnection.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: data.sdp }));
+            const answer = await peerConnection.createAnswer();
+            await peerConnection.setLocalDescription(answer);
+            logEvent('OUT', 'call:webrtc:answer');
+            socket.emit('call:webrtc:answer', {
+                callSessionId: currentCallSessionId,
+                sdp: answer.sdp,
+            });
+        }
+
+        // 7. SDP ANSWER RECEIVED (Passenger sets remote description)
+        async function handleRemoteAnswer(data) {
+            logEvent('IN', 'call:webrtc:answer');
+            await peerConnection.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: data.sdp }));
+        }
+
+        // 8. ICE CANDIDATE RECEIVED
+        async function handleRemoteCandidate(data) {
+            if (peerConnection && data.candidate) {
+                await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+            }
+        }
+
+        // 9. REJECT CALL (Driver clicks Decline)
+        function rejectIncomingCall() {
+            stopRingtone();
+            document.getElementById('incomingCallModal').classList.add('hidden');
+            if (currentCallSessionId) {
+                logEvent('OUT', `call:reject for ${currentCallSessionId}`);
+                socket.emit('call:reject', { callSessionId: currentCallSessionId, reason: 'DECLINED' });
+            }
+            cleanupCallState();
+        }
+
+        function handleCallRejected(data) {
+            logEvent('IN', 'call:reject', data);
+            alert(`Call was declined: ${data.message || data.reason}`);
+            cleanupCallState();
+        }
+
+        // 10. HANG UP CALL
+        function hangUpCall() {
+            if (currentCallSessionId) {
+                logEvent('OUT', `call:end for ${currentCallSessionId}`);
+                socket.emit('call:end', { callSessionId: currentCallSessionId, reason: 'USER_HANGUP' }, (res) => {
+                    logEvent('IN', 'call:end ACK', res);
+                });
+            }
+            uploadRecordedAudioAndFinish();
+        }
+
+        function handleRemoteCallEnd(data) {
+            logEvent('IN', 'call:end', data);
+            alert(`Call ended. Duration: ${data.formattedDuration || `${data.durationSeconds}s`}`);
+            uploadRecordedAudioAndFinish();
+        }
+
+        function handleCallTimeout(data) {
+            stopRingtone();
+            document.getElementById('incomingCallModal').classList.add('hidden');
+            logEvent('IN', 'call:timeout', data);
+            alert(`Call timed out: ${data.message}`);
+            cleanupCallState();
+        }
+
+        function toggleMute() {
+            if (!localStream) return;
+            const audioTrack = localStream.getAudioTracks()[0];
+            if (!audioTrack) return;
+            isMuted = !isMuted;
+            audioTrack.enabled = !isMuted;
+            document.getElementById('muteLabel').innerText = isMuted ? 'Unmute Mic' : 'Mute Mic';
+            logEvent('SYS', `Microphone ${isMuted ? 'Muted' : 'Unmuted'}`);
+        }
+
+        // =========================================================
+        // RECORDING UPLOAD TO FIREBASE STORAGE
+        // =========================================================
+        async function uploadRecordedAudioAndFinish() {
+            stopLocalRecording();
+            const sessionToUpload = currentCallSessionId;
+            cleanupCallState();
+
+            if (recordedChunks.length === 0 || !sessionToUpload) {
+                return;
+            }
+
+            const statusBox = document.getElementById('recordingUploadStatus');
+            statusBox.innerHTML = '<span class="text-amber-400">⏳ Uploading audio stream to Firebase Storage...</span>';
+
+            const mimeType = mediaRecorder?.mimeType || 'audio/webm';
+            const audioBlob = new Blob(recordedChunks, { type: mimeType });
+            const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
+            const fileName = `${sessionToUpload}.${ext}`;
+
+            const formData = new FormData();
+            formData.append('recording', audioBlob, fileName);
+
+            const serverUrl = document.getElementById('serverUrl').value.trim();
+            const token = document.getElementById('jwtToken').value.trim();
+            const merchantId = document.getElementById('merchantId').value.trim();
+
+            try {
+                const res = await fetch(`${serverUrl}/v1/webrtc/calls/${sessionToUpload}/recording`, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        'x-merchant-id': merchantId,
+                    },
+                    body: formData,
+                });
+                const result = await res.json();
+                logEvent('SYS', 'Upload to Firebase Storage Result', result);
+
+                if (result.status && result.items?.recordingUrl) {
+                    statusBox.innerHTML = `<span class="text-emerald-400 font-semibold">✅ Uploaded to Firebase Storage successfully!</span> Size: ${result.items.formattedRecordingSize}`;
+                    
+                    // Render player
+                    const playerBox = document.getElementById('audioPlaybackBox');
+                    const player = document.getElementById('recordingPlayer');
+                    const link = document.getElementById('recordingDownloadLink');
+                    player.src = result.items.recordingUrl;
+                    link.href = result.items.recordingUrl;
+                    link.innerText = result.items.recordingUrl;
+                    playerBox.classList.remove('hidden');
+
+                    fetchBookingCallsHistory();
+                } else {
+                    statusBox.innerHTML = `<span class="text-rose-400">❌ Upload failed: ${result.message}</span>`;
+                }
+            } catch (err) {
+                logEvent('ERR', `Upload error: ${err.message}`);
+                statusBox.innerHTML = `<span class="text-rose-400">❌ Upload failed: ${err.message}</span>`;
+            }
+        }
+
+        async function fetchBookingCallsHistory() {
+            saveConfig();
+            const serverUrl = document.getElementById('serverUrl').value.trim();
+            const token = document.getElementById('jwtToken').value.trim();
+            const merchantId = document.getElementById('merchantId').value.trim();
+            const bookingId = document.getElementById('bookingId').value.trim();
+
+            if (!bookingId || !merchantId) return;
+
+            try {
+                const res = await fetch(`${serverUrl}/v1/booking/calls/${bookingId}`, {
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        'x-merchant-id': merchantId,
+                    },
+                });
+                const data = await res.json();
+                logEvent('SYS', `Booking ${bookingId} Calls History`, data);
+
+                const container = document.getElementById('callHistoryContainer');
+                container.innerHTML = '';
+
+                if (data.status && data.items?.calls?.length > 0) {
+                    data.items.calls.forEach((c) => {
+                        const item = document.createElement('div');
+                        item.className = 'p-3 bg-slate-900 border border-slate-700 rounded-lg text-xs space-y-1';
+                        item.innerHTML = `
+                            <div class="flex items-center justify-between">
+                                <span class="font-bold text-white">${c.caller?.name} (${c.caller?.role}) ➔ ${c.receiver?.name} (${c.receiver?.role})</span>
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold ${c.status === 'ended' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-slate-800 text-slate-400'}">${c.status.toUpperCase()}</span>
+                            </div>
+                            <div class="text-slate-400 flex items-center gap-4">
+                                <span>Duration: <strong>${c.formattedDuration || `${c.durationSeconds}s`}</strong></span>
+                                <span>End Reason: <strong>${c.endReason || 'N/A'}</strong></span>
+                                <span>Recording: <strong>${c.recording?.status || 'N/A'}</strong></span>
+                            </div>
+                            ${c.recording?.url ? `
+                                <div class="pt-1">
+                                    <audio controls src="${c.recording.url}" class="h-8 w-full"></audio>
+                                </div>
+                            ` : ''}
+                        `;
+                        container.appendChild(item);
+                    });
+                } else {
+                    container.innerHTML = '<div class="text-xs text-slate-500 italic">No call logs found for this booking yet.</div>';
+                }
+            } catch (err) {
+                logEvent('ERR', `fetchBookingCallsHistory failed: ${err.message}`);
+            }
+        }
+
+        // UI Helpers
+        function setCallUIState(state, text) {
+            const banner = document.getElementById('activeCallBanner');
+            const statusText = document.getElementById('callStatusText');
+            const pulse = document.getElementById('callPulseIndicator');
+            const btnHangUp = document.getElementById('btnHangUp');
+            const btnMute = document.getElementById('btnToggleMute');
+            const btnCall = document.getElementById('btnInitiateCall');
+
+            banner.classList.remove('hidden');
+            statusText.innerText = text;
+
+            if (state === 'RINGING' || state === 'CONNECTING') {
+                pulse.className = 'w-4 h-4 rounded-full bg-amber-500 animate-ping';
+                banner.className = 'p-4 rounded-xl border border-amber-800 bg-amber-950/40 flex items-center justify-between';
+                btnHangUp.disabled = false;
+                btnMute.disabled = true;
+                btnCall.disabled = true;
+            } else if (state === 'CONNECTED') {
+                pulse.className = 'w-4 h-4 rounded-full bg-emerald-500 animate-pulse';
+                banner.className = 'p-4 rounded-xl border border-emerald-800 bg-emerald-950/40 flex items-center justify-between';
+                btnHangUp.disabled = false;
+                btnMute.disabled = false;
+                btnCall.disabled = true;
+            }
+        }
+
+        function startCallTimer() {
+            callSeconds = 0;
+            const timerBox = document.getElementById('callTimerBox');
+            const timerLabel = document.getElementById('callTimer');
+            timerBox.classList.remove('hidden');
+            timerBox.classList.add('flex');
+
+            clearInterval(callTimerInterval);
+            callTimerInterval = setInterval(() => {
+                callSeconds++;
+                const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
+                const secs = String(callSeconds % 60).padStart(2, '0');
+                timerLabel.innerText = `${mins}:${secs}`;
+            }, 1000);
+        }
+
+        function cleanupCallState() {
+            stopRingtone();
+            clearInterval(callTimerInterval);
+            document.getElementById('callTimerBox').classList.add('hidden');
+            document.getElementById('callTimerBox').classList.remove('flex');
+            document.getElementById('callTimer').innerText = '00:00';
+
+            document.getElementById('activeCallBanner').classList.add('hidden');
+            document.getElementById('incomingCallModal').classList.add('hidden');
+            document.getElementById('btnHangUp').disabled = true;
+            document.getElementById('btnToggleMute').disabled = true;
+            document.getElementById('btnInitiateCall').disabled = !socket?.connected;
+
+            if (peerConnection) {
+                peerConnection.close();
+                peerConnection = null;
+            }
+            if (localStream) {
+                localStream.getTracks().forEach((t) => t.stop());
+                localStream = null;
+            }
+            const remoteAudio = document.getElementById('remoteAudio');
+            if (remoteAudio) remoteAudio.srcObject = null;
+
+            currentCallSessionId = null;
+            incomingSessionData = null;
+            isMuted = false;
+            document.getElementById('muteLabel').innerText = 'Mute Mic';
+        }
+    </script>
+</body>
+</html>
+
